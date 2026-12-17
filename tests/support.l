@@ -1,0 +1,16 @@
+;;; Maru standalone test helpers (not part of the core channel).
+(define-function emit (tag val)
+  (print "@@" tag " " val "@@" "\n"))
+(define-function l-len (xs)
+  (let ((n 0))
+    (while (pair? xs)
+      (set n (+ n 1))
+      (set xs (cdr xs)))
+    n))
+(define-function l-nth (xs n)
+  (if (= n 0) (car xs) (l-nth (cdr xs) (- n 1))))
+(define-function l-map (f xs)
+  (if (not (pair? xs)) () (cons (f (car xs)) (l-map f (cdr xs)))))
+(define-function l-append (xs ys)
+  (if (not (pair? xs)) ys
+      (cons (car xs) (l-append (cdr xs) ys))))

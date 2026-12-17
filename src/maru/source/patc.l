@@ -1,0 +1,83 @@
+;;; patc.l — dlm 0.0472: Shen식 패턴을 define-form 시점 테스트 트리로 전개하는 생성기.
+;;; 런타임 해석기(pattern.l 의 pat-match1)와 **같은 프로토콜**을 낸다:
+;;;   (ok bindings) / (no-match) / (invalid reason)
+;;; 지원 부분집합: _, 변수(대문자), 리터럴, (quote e), 정확 길이 리스트 패턴, 점 꼬리.
+(define pc-n 0)
+(define-function pc-fresh (pfx)
+  (set pc-n (+ pc-n 1))
+  (string->symbol (concat-strings (if (string? pfx) pfx "g") (number->string pc-n))))
+(define-function pc-var? (x)
+  (and (symbol? x)
+       (let ((c (string-at (symbol->string x) 0))) (and (>= c ?A) (<= c ?Z)))))
+
+;;; pg: 패턴 p, 값식 v, 바인딩식 b -> (ok 결과식 . 소비된 fresh 수) 형태의 식
+(define-function pg (p v b)
+  (cond
+    ((equal p '_) `(list 'ok ,b))
+    ((pc-var? p)
+     (let ((h (pc-fresh "h")))
+       `(let ((,h (assq ',p ,b)))
+          (if ,h
+              (if (equal (cdr ,h) ,v) (list 'ok ,b) '(no-match))
+              (list 'ok (cons (cons ',p ,v) ,b))))))
+    ((and (pair? p) (equal (car p) 'quote))
+     (if (and (pair? (cdr p)) (not (cddr p)))
+         `(if (equal ,v ',(cadr p)) (list 'ok ,b) '(no-match))
+         `'(invalid quote-pattern)))
+    ((pair? p)
+     (let* ((r (pc-fresh "r")) (b2 (pc-fresh "b")))
+       `(if (not (pair? ,v)) '(no-match)
+            (let ((,r ,(pg (car p) `(car ,v) b)))
+              (if (equal (car ,r) 'ok)
+                  (let ((,b2 (cadr ,r))) ,(pg (cdr p) `(cdr ,v) b2))
+                  ,r)))))
+    (else `(if (equal ,v ',p) (list 'ok ,b) '(no-match)))))
+
+;;; 컴파일된 matcher: 패턴 -> (lambda (v) ...) 형태의 함수 값
+(define-function pat-compile (p)
+  (set pc-n 0)
+  (eval `(lambda (pcv) ,(pg p 'pcv '()))))
+
+;;; ---- 0480: 직접 let 바인딩을 방출하는 fast 전개기 (ok 리스트·alist 없음) ----
+(define-function pcf-append (xs ys)
+  (if (not (pair? xs)) ys (cons (car xs) (pcf-append (cdr xs) ys))))
+(define pcf-n 0)
+(define-function pcf-fresh (pfx)
+  (set pcf-n (+ pcf-n 1))
+  (string->symbol (concat-strings pfx (number->string pcf-n))))
+(define-function pcf-var? (x)
+  (and (symbol? x)
+       (let ((c (string-at (symbol->string x) 0))) (and (>= c ?A) (<= c ?Z)))))
+(define-function pcf-mem? (x xs)
+  (if (not (pair? xs)) false (if (equal x (car xs)) true (pcf-mem? x (cdr xs)))))
+;; pcf: (list pre-tests binds post-tests 본변수들)
+;;  pre  : 바인딩 없이 평가 가능한 구조/리터럴 테스트
+;;  binds: (변수 값식) — 선형 변수만
+;;  post : 바인딩이 있어야 평가 가능한 테스트(반복 변수 동등)
+(define-function pcf (p v seen)
+  (cond
+    ((equal p '_) (list '() '() '() seen))
+    ((pcf-var? p)
+     (if (pcf-mem? p seen)
+         (list '() '() (list (list 'equal v p)) seen)
+         (list '() (list (list p v)) '() (cons p seen))))
+    ((and (pair? p) (equal (car p) 'quote) (pair? (cdr p)) (not (cdr (cdr p))))
+     (list (list (list 'equal v (list 'quote (car (cdr p))))) '() '() seen))
+    ((and (pair? p) (equal (car p) 'quote))
+     (list (list 'false) '() '() seen))   ; malformed quote pattern: never matches
+    ((pair? p)
+     (let* ((r1 (pcf (car p) (list 'car v) seen))
+            (r2 (pcf (cdr p) (list 'cdr v) (car (cdr (cdr (cdr r1))))))
+            (pre (cons (list 'pair? v) (pcf-append (car r1) (car r2))))
+            (binds (pcf-append (car (cdr r1)) (car (cdr r2))))
+            (post (pcf-append (car (cdr (cdr r1))) (car (cdr (cdr r2))))))
+       (list pre binds post (car (cdr (cdr (cdr r2)))))))
+    (else (list (list (list 'equal v (list 'quote p))) '() '() seen))))
+(define-form match (pat vexpr body else)
+  (let* ((g (pcf-fresh "mv"))
+         (r (pcf pat g ()))
+         (pre (car r)) (binds (car (cdr r))) (post (car (cdr (cdr r)))))
+    (let ((inner (if (not (pair? post)) `(let ,binds ,body)
+                     `(let ,binds (if (and ,@post) ,body ,else)))))
+      (let ((outer (if (not (pair? pre)) inner `(if (and ,@pre) ,inner ,else))))
+        `(let ((,g ,vexpr)) ,outer)))))

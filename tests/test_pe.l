@@ -1,0 +1,18 @@
+;;; 0551: define-pe partial evaluation / staging
+(define-pe pe-add (a b) (+ a b))
+(define-pe pe-abs (x) (if (< x 0) (- 0 x) x))
+(define-pe pe-choose (flag x y) (if flag x y))
+(define-pe pe-linear (k x) (+ (* 2 k) x))
+(define-function pe-dyn (y) (pe-linear 10 y))
+(define-pe pe-str (s x) (if (= x 0) s "nope"))
+(emit "PE"
+      (list (pe-add 2 3)
+            (pe-abs (- 0 5))
+            (pe-choose true 1 2)
+            (pe-choose () 1 2)
+            (pe-linear 10 5)
+            (pe-dyn 7)
+            (pe-str "zero" 0)
+            (pe-str "zero" 1)))
+(emit "PE-X1" (expand '(pe-linear 10 5)))
+(emit "PE-X2" (expand '(pe-linear 10 y)))

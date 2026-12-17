@@ -1,0 +1,21 @@
+;;; 0553: nested constructor patterns in match-data with fallback chain
+(defdata TERM (zero 0) (succ 1) (add 2))
+(define-function tcase (e)
+  (match-data TERM e
+    ((zero) 'zero)
+    ((succ (zero)) 'one)
+    ((succ (succ (zero))) 'two)
+    ((succ x) (list 'succ x))
+    ((add (zero) (zero)) 'zz)
+    ((add (zero) y) (list 'z y))
+    ((add x (zero)) (list 'x x))
+    ((add x y) (list 'both x y))))
+(emit "NESTED"
+      (list (tcase (list 'zero))
+            (tcase (list 'succ (list 'zero)))
+            (tcase (list 'succ (list 'succ (list 'zero))))
+            (tcase (list 'succ 7))
+            (tcase (list 'add (list 'zero) (list 'zero)))
+            (tcase (list 'add (list 'zero) 9))
+            (tcase (list 'add 8 (list 'zero)))
+            (tcase (list 'add 8 9))))

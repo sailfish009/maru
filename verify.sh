@@ -1,0 +1,337 @@
+#!/usr/bin/env bash
+# maru_v0.0001 — standalone Maru language/compiler/runtime offline gates.
+set -euo pipefail
+cd "$(dirname "$0")"
+OUT=out; mkdir -p $OUT
+
+# G-UNIQUE: gate names must not duplicate
+dup=$(grep -oE '^echo "G-[A-Z0-9-]+' "$0" | sed 's/^echo "//' | sort | uniq -d)
+if [ -n "$dup" ]; then echo "G-UNIQUE FAIL: duplicate gate $dup"; exit 1; fi
+echo "G-UNIQUE PASS"
+
+MARU=runtime/maru-socket
+FILES="$(tr '\n' ' ' < channel.lst) tests/support.l"
+if [[ ! -x $MARU || "${1:-}" == "--rebuild" ]]; then
+  echo "[build] $MARU"
+  bash tools/build_maru_socket.sh > $OUT/build.log 2>&1 || { echo "MARU-BUILD FAIL"; tail -20 $OUT/build.log; exit 1; }
+fi
+[[ -x $MARU && -f runtime/maru-socket.ll ]] || { echo "missing $MARU or .ll"; exit 1; }
+run() { timeout 60 $MARU $FILES "$1"; }
+
+# G-SYM: socket symbols present
+cat > $OUT/sym.l <<'L'
+(print "sock-open " (if (defined? 'sock-open) "yes" "no") "\n")
+(print "sock-recv1 " (if (defined? 'sock-recv1) "yes" "no") "\n")
+L
+$MARU $FILES $OUT/sym.l > $OUT/sym.txt 2>&1
+grep -q 'sock-open yes' $OUT/sym.txt || { echo "G-SYM FAIL"; exit 1; }
+grep -q 'sock-recv1 yes' $OUT/sym.txt || { echo "G-SYM FAIL recv1"; exit 1; }
+echo "G-SYM PASS"
+
+# G-SOCK: echo roundtrip, deterministic twice
+python3 tools/echo_server.py 9999 2> $OUT/echo.log & EP=$!
+sleep 1.0
+run tests/test_socket.l > $OUT/sock_a.txt 2>&1 || true
+sleep 0.3
+python3 tools/echo_server.py 9999 2>> $OUT/echo.log & EP2=$!
+sleep 1.0
+run tests/test_socket.l > $OUT/sock_b.txt 2>&1 || true
+kill $EP $EP2 2>/dev/null || true
+grep -q '@@CONNECT 0@@' $OUT/sock_a.txt || { echo "G-SOCK FAIL connect"; cat $OUT/sock_a.txt; exit 1; }
+grep -q '@@RECV (69 67 72 79 58 80 73 78 71)@@' $OUT/sock_a.txt || { echo "G-SOCK FAIL payload"; cat $OUT/sock_a.txt; exit 1; }
+grep -q '@@RECV (69 67 72 79 58 80 73 78 71)@@' $OUT/sock_b.txt || { echo "G-SOCK FAIL determinism"; cat $OUT/sock_b.txt; exit 1; }
+echo "G-SOCK PASS (ECHO:PING roundtrip 2x identical)"
+
+# G-SOCK-NEG: no server at 9999 -> connect fails
+run tests/test_socket.l > $OUT/sock_neg.txt 2>&1 || true
+if grep -q '@@CONNECT 0@@' $OUT/sock_neg.txt; then echo "G-SOCK-NEG FAIL"; exit 1; fi
+echo "G-SOCK-NEG PASS (no server -> connect fails)"
+
+# G-SOCK-EOF: peer closes without marker -> recv loop ends
+python3 tools/echo_server.py 9999 2>> $OUT/echo.log & EP3=$!
+sleep 1.0
+run tests/test_socket_eof.l > $OUT/sock_eof.txt 2>&1 || true
+kill $EP3 2>/dev/null || true
+grep -q '@@EOFBYTES 10@@' $OUT/sock_eof.txt || { echo "G-SOCK-EOF FAIL"; cat $OUT/sock_eof.txt; exit 1; }
+grep -q '@@CLOSE true@@' $OUT/sock_eof.txt || { echo "G-SOCK-EOF FAIL close"; exit 1; }
+echo "G-SOCK-EOF PASS (10 bytes then EOF, fd closed)"
+
+# G-CRYPTO: C ABI + SHA-256 vs coreutils + entropy
+run tests/test_crypto.l > $OUT/crypto.txt 2>&1 || true
+EXP_ABC=$(printf 'abc' | sha256sum | cut -d' ' -f1)
+EXP_EMPTY=$(printf '' | sha256sum | cut -d' ' -f1)
+grep -qF '@@CR-PROBE 206@@' $OUT/crypto.txt || { echo "G-CRYPTO FAIL (C ABI)"; cat $OUT/crypto.txt; exit 1; }
+grep -qF "@@CR-SHA-ABC $EXP_ABC@@" $OUT/crypto.txt || { echo "G-CRYPTO FAIL (sha256 abc)"; cat $OUT/crypto.txt; exit 1; }
+grep -qF "@@CR-SHA-EMPTY $EXP_EMPTY@@" $OUT/crypto.txt || { echo "G-CRYPTO FAIL (sha256 empty)"; cat $OUT/crypto.txt; exit 1; }
+R1=$(grep -o '@@CR-RAND1 (.*)@@' $OUT/crypto.txt || true)
+R2=$(grep -o '@@CR-RAND2 (.*)@@' $OUT/crypto.txt || true)
+[[ -n "$R1" && -n "$R2" && "$R1" != "$R2" ]] || { echo "G-CRYPTO FAIL (entropy)"; cat $OUT/crypto.txt; exit 1; }
+[[ "$R1" != '@@CR-RAND1 (0 0 0 0 0 0 0 0)@@' ]] || { echo "G-CRYPTO FAIL (zero entropy)"; exit 1; }
+echo "G-CRYPTO PASS (C ABI 3-arg 206, sha256 matches coreutils, urandom varies/nonzero)"
+
+# G-BEARSSL: HMAC-SHA256 / SHA-256 cross / AES-256-CTR
+if command -v openssl >/dev/null 2>&1; then
+  run tests/test_bearssl.l > $OUT/brssl.txt 2>&1 || true
+  EXP_HMAC=$(python3 -c "import hmac,hashlib;print(hmac.new(b'key',b'The quick brown fox jumps over the lazy dog',hashlib.sha256).hexdigest())")
+  EXP_SHA=$(python3 -c "import hashlib;print(hashlib.sha256(b'abc').hexdigest())")
+  python3 -c "open('$OUT/pt32.bin','wb').write(bytes(range(32)))"
+  EXP_AES=$(openssl enc -aes-256-ctr \
+    -K $(python3 -c "print(bytes(range(32)).hex())") \
+    -iv $(python3 -c "print(bytes(0xA0+i for i in range(12)).hex()+'00000001')") \
+    -in $OUT/pt32.bin | od -An -tx1 | tr -d ' \n')
+  grep -qF "@@BS-HMAC $EXP_HMAC@@" $OUT/brssl.txt || { echo "G-BEARSSL FAIL (HMAC)"; cat $OUT/brssl.txt; exit 1; }
+  grep -qF "@@BS-SHA-BR $EXP_SHA@@" $OUT/brssl.txt || { echo "G-BEARSSL FAIL (BearSSL SHA)"; cat $OUT/brssl.txt; exit 1; }
+  grep -qF "@@BS-SHA-SHIM $EXP_SHA@@" $OUT/brssl.txt || { echo "G-BEARSSL FAIL (shim SHA)"; cat $OUT/brssl.txt; exit 1; }
+  grep -qF "@@BS-AES $EXP_AES@@" $OUT/brssl.txt || { echo "G-BEARSSL FAIL (AES)"; cat $OUT/brssl.txt; exit 1; }
+  echo "G-BEARSSL PASS (HMAC-SHA256=python hmac, SHA-256 both=coreutils, AES-256-CTR=openssl)"
+else
+  echo "G-BEARSSL SKIP (openssl not found)"
+fi
+
+# G-RNG: HMAC-DRBG reproducibility / seed sensitivity / nonzero
+run tests/test_rng.l > $OUT/rng.txt 2>&1 || true
+A1=$(grep -o '@@RNG-A1 [0-9a-f]*@@' $OUT/rng.txt | awk '{print $2}' | tr -d '@')
+A2=$(grep -o '@@RNG-A2 [0-9a-f]*@@' $OUT/rng.txt | awk '{print $2}' | tr -d '@')
+B1=$(grep -o '@@RNG-B [0-9a-f]*@@' $OUT/rng.txt | awk '{print $2}' | tr -d '@')
+U1=$(grep -o '@@RNG-U [0-9a-f]*@@' $OUT/rng.txt | awk '{print $2}' | tr -d '@')
+[[ ${#A1} -eq 64 && ${#A2} -eq 64 && ${#B1} -eq 64 && ${#U1} -eq 64 ]] || { echo "G-RNG FAIL (length)"; cat $OUT/rng.txt; exit 1; }
+[[ "$A1" == "$A2" ]] || { echo "G-RNG FAIL (reproducibility)"; exit 1; }
+[[ "$A1" != "$B1" ]] || { echo "G-RNG FAIL (seed sensitivity)"; exit 1; }
+for h in "$A1" "$B1" "$U1"; do
+  [[ "$h" != "$(printf '0%.0s' $(seq 1 64))" ]] || { echo "G-RNG FAIL (all zero)"; exit 1; }
+done
+echo "G-RNG PASS (same seed reproduces ${A1:0:8}..., different seed differs ${B1:0:8}..., urandom nonzero)"
+
+# G-ARC: reader [...] implicit lambda + arc.l combinators/surface
+run tests/test_arc.l > $OUT/arc.txt 2>&1 || true
+for want in 'ARC-LAMBDA1 3' 'ARC-LAMBDA2 7' 'ARC-MAP (10 20 30)' 'ARC-KEEP (2 3)' \
+            'ARC-REM (1)' 'ARC-SOME 2' 'ARC-ALL true' 'ARC-DEDUP (1 2 3)' \
+            'ARC-COMPOSE 12' 'ARC-COMPLEMENT (1)' \
+            'ARC-FN 42' 'ARC-DEF-SQ 49' 'ARC-MAC 2' 'ARC-WITH 5' 'ARC-AIF 30' 'ARC-AWHEN 6' 'ARC-MAPPEND (1 1 2 2)'; do
+  grep -qF "@@$want@@" $OUT/arc.txt || { echo "G-ARC FAIL: $want"; cat $OUT/arc.txt; exit 1; }
+done
+echo "G-ARC PASS ([...] lambda, combinators, Arc surface)"
+
+# G-PATC: pattern compile equivalence and step elimination
+run tests/test_patc.l > $OUT/patc.txt 2>&1 || true
+for want in 'PATC-ALL true' 'PATC-N 15' 'PATC-SAMPLE1 (ok ((X . 3)))' \
+            'PATC-SAMPLE2 (no-match)' 'PATC-SAMPLE3 (ok ((Y . 8) (X . 9)))' \
+            'PATC-ISTEPS 9' 'PATC-CSTEPS 0'; do
+  grep -qF "@@$want@@" $OUT/patc.txt || { echo "G-PATC FAIL: $want"; cat $OUT/patc.txt; exit 1; }
+done
+echo "G-PATC PASS (15 cases interpreter==compiled, steps 9 -> 0)"
+
+# G-BEL: uvar / dyn / defopt
+run tests/test_bel.l > $OUT/bel.txt 2>&1 || true
+for want in 'BEL-UVAR (zz1 zz2 ())' 'BEL-DYN (2 1)' 'BEL-DYN-NEST (7 1)' \
+            'BEL-OPT (15 7)' 'BEL-OPT2 ((1 1 2) (1 9 2) (1 9 8))' 'BEL-RESET zz1' \
+            'BEL-ADT-DISTINCT ()'; do
+  grep -qF "@@$want@@" $OUT/bel.txt || { echo "G-BEL FAIL: $want"; cat $OUT/bel.txt; exit 1; }
+done
+echo "G-BEL PASS (uvar counter/reset, nested dyn restore, defopt 0/1/2 args, adt-fresh)"
+
+# G-FORMEVAL: eval-created define-function works at runtime; macro not a value
+run tests/test_formeval.l > $OUT/formeval.txt 2>&1 || true
+for want in 'FM-EVAL <expr dynfn (x.2+0)>' 'FM-CALL 6' 'FM-FORMDEF yes' 'FM-MACROVAL no'; do
+  grep -qF "@@$want@@" $OUT/formeval.txt || { echo "G-FORMEVAL FAIL: $want"; cat $OUT/formeval.txt; exit 1; }
+done
+echo "G-FORMEVAL PASS (eval runtime definition/call; macro is not a value)"
+
+# G-EVOLVE: evaluator-level vm-functions exposed to user env
+run tests/test_evolve.l > $OUT/evolve.txt 2>&1 || true
+for want in 'EL-DEF yes' 'EL0 0' 'EL1 0'; do
+  grep -qF "@@$want@@" $OUT/evolve.txt || { echo "G-EVOLVE FAIL: $want"; cat $OUT/evolve.txt; exit 1; }
+done
+echo "G-EVOLVE PASS (error-level/reset exposed in user env)"
+
+# G-RECOVER: onerr/safe evaluator-level recovery
+run tests/test_safe.l > $OUT/safe.txt 2>&1 || true
+for want in 'RC-DEF (yes yes)' 'RC-NORM (3 9)' 'RC-ERR ()' 'RC-ONERR 42' 'RC-NEST (() 7)' \
+            'RC-DEEP ()' 'RC-SIDE (() 1)' 'RC-REP (() () 5)' 'RC-FEW ()' 'RC-ASSERT ()' 'RC-END done'; do
+  grep -qF "@@$want@@" $OUT/safe.txt || { echo "G-RECOVER FAIL: $want"; cat $OUT/safe.txt; exit 1; }
+done
+grep -q "error:" $OUT/safe.txt && { echo "G-RECOVER FAIL: caught error printed"; cat $OUT/safe.txt; exit 1; }
+set +e
+run tests/test_safe_abort.l > $OUT/safe_abort.txt 2>&1
+RC=$?
+set -e
+[ "$RC" = "18" ] || { echo "G-RECOVER FAIL: uncatchable rc=$RC (want 18)"; cat $OUT/safe_abort.txt; exit 1; }
+grep -q "AB-AFTER" $OUT/safe_abort.txt && { echo "G-RECOVER FAIL: ran after abort"; exit 1; }
+echo "G-RECOVER PASS (safe/onerr nesting/deep/side-effect/abort rc18)"
+
+# G-DYN-UNWIND: dyn restores and rethrows on exception
+run tests/test_dyn.l > $OUT/dyn.txt 2>&1 || true
+for want in 'DYN-ERR (() 1)' 'DYN-NORM (5 1)' 'DYN-NEST (() 1)' 'DYN-OUT (55 1)'; do
+  grep -qF "@@$want@@" $OUT/dyn.txt || { echo "G-DYN-UNWIND FAIL: $want"; cat $OUT/dyn.txt; exit 1; }
+done
+echo "G-DYN-UNWIND PASS (dyn restore + rethrow, nested/onerr)"
+
+# G-LANG-FEATURES: feature vs core baseline experiment
+python3 tools/measure_lang_features.py > $OUT/langfeat.txt 2>&1 || { echo "G-LANG-FEATURES FAIL"; cat $OUT/langfeat.txt; exit 1; }
+grep -q "LANG-FEATURES PASS" $OUT/langfeat.txt || { echo "G-LANG-FEATURES FAIL"; cat $OUT/langfeat.txt; exit 1; }
+echo "G-LANG-FEATURES PASS (equiv 6/6, ADT completeness/dyn/uvar/patc steps, engine 1.38x smaller)"
+
+# G-RT-FORM: runtime special-form synthesis
+python3 tools/measure_rt_form.py > $OUT/rtform.txt 2>&1 || { echo "G-RT-FORM FAIL"; cat $OUT/rtform.txt; exit 1; }
+grep -q "RT-FORM PASS" $OUT/rtform.txt || { echo "G-RT-FORM FAIL"; cat $OUT/rtform.txt; exit 1; }
+echo "G-RT-FORM PASS (Maru eval+define-form runtime synthesis == Python AST transform 8/8)"
+
+# G-QUOTE: compiled quote literals (long tag + GC rooting)
+run tests/test_quote.l > $OUT/quote.txt 2>&1 || true
+grep -qF '@@Q-DEF yes@@' $OUT/quote.txt || { echo "G-QUOTE FAIL (defined?)"; cat $OUT/quote.txt; exit 1; }
+grep -qF '@@Q-RES ok@@' $OUT/quote.txt || { echo "G-QUOTE FAIL (GC stress quote)"; cat $OUT/quote.txt; exit 1; }
+echo "G-QUOTE PASS (quoted list tag/GC rooting, deterministic)"
+
+# G-FOLD: compile-time constant folding
+run tests/test_fold.l > $OUT/fold.txt 2>&1 || true
+grep -qF '@@FOLD-DEF yes@@' $OUT/fold.txt || { echo "G-FOLD FAIL (defined?)"; cat $OUT/fold.txt; exit 1; }
+grep -qF '@@FOLD 333@@' $OUT/fold.txt || { echo "G-FOLD FAIL (folded value)"; cat $OUT/fold.txt; exit 1; }
+echo "G-FOLD PASS ((+ 111 222) -> 333 at compile time)"
+
+# G-DEDUP: duplicate string constants deduplicated
+python3 - runtime/maru-socket.ll <<'PYEOF'
+import re,sys,collections
+s=open(sys.argv[1]).read()
+cs=re.findall(r'@m_cstr\d+ = private unnamed_addr constant \[\d+ x i8\] c"(.*?)"',s)
+c=collections.Counter(cs)
+extra=sum(v-1 for v in c.values() if v>1)
+ostr=len(re.findall(r'@m_ostr\d+ =',s))
+assert len(cs)==len(c) and extra==0, (len(cs),len(c),extra)
+assert ostr < 2000, ostr
+print("DEDUP-OK cstr=%d ostr=%d" % (len(cs), ostr))
+PYEOF
+echo "G-DEDUP PASS (cstr/ostr constant dedup)"
+
+# G-CONST-IF: constant compare / constant if branch eliminated
+run tests/test_const_if.l > $OUT/constif.txt 2>&1 || true
+grep -qF '@@CI-DEF yes@@' $OUT/constif.txt || { echo "G-CONST-IF FAIL (defined?)"; cat $OUT/constif.txt; exit 1; }
+grep -qF '@@CI 21@@' $OUT/constif.txt || { echo "G-CONST-IF FAIL (value)"; cat $OUT/constif.txt; exit 1; }
+python3 - runtime/maru-socket.ll <<'PYEOF'
+import sys
+s=open(sys.argv[1]).read()
+key="const-if-test/evaluator-stub.code"
+i=s.index(key)
+start=s.rindex("define %oop", 0, i)
+end=s.index("\n}", i)+2
+body=s[start:end]
+n=body.count("br i1")
+assert n==1, n
+print("CONST-IF-OK br_i1=%d" % n)
+PYEOF
+echo "G-CONST-IF PASS (value 21, single br i1)"
+
+# G-MUTUAL: 2-pass file load
+run tests/test_mutual.l > $OUT/mutual.txt 2>&1 || true
+for want in 'MR-E true' 'MR-O true' 'MR-F ()' 'FWD 42'; do
+  grep -qF "@@$want@@" $OUT/mutual.txt || { echo "G-MUTUAL FAIL: $want"; cat $OUT/mutual.txt; exit 1; }
+done
+echo "G-MUTUAL PASS (mutual recursion + forward reference)"
+
+# G-NO-DEAD-RET: no instruction after ret
+python3 - runtime/maru-socket.ll <<'PYEOF'
+import sys
+lines=open(sys.argv[1]).read().split('\n')
+dead=0
+for i,l in enumerate(lines[:-1]):
+    if l.strip().startswith('ret %oop'):
+        nxt=lines[i+1].strip()
+        if nxt and not nxt.endswith(':') and nxt!='}' and not nxt.startswith('define '):
+            dead+=1
+assert dead==0, dead
+print("NO-DEAD-RET-OK")
+PYEOF
+echo "G-NO-DEAD-RET PASS (no dead instruction after ret)"
+
+# G-ADT-CHECK: duplicate/unknown constructor diagnostics at expansion
+for f in test_adt_dup test_adt_unknown; do
+  if run tests/$f.l > $OUT/$f.txt 2>&1; then
+    echo "G-ADT-CHECK FAIL ($f loaded)"; cat $OUT/$f.txt; exit 1
+  fi
+done
+grep -qF 'match-data: duplicate constructor red' $OUT/test_adt_dup.txt || { echo "G-ADT-CHECK FAIL (dup msg)"; head -3 $OUT/test_adt_dup.txt; exit 1; }
+grep -qF 'match-data: unknown constructor blue' $OUT/test_adt_unknown.txt || { echo "G-ADT-CHECK FAIL (unk msg)"; head -3 $OUT/test_adt_unknown.txt; exit 1; }
+grep -qF 'SHOULD-NOT-RUN' $OUT/test_adt_dup.txt && { echo "G-ADT-CHECK FAIL (dup ran)"; exit 1; }
+grep -qF 'SHOULD-NOT-RUN' $OUT/test_adt_unknown.txt && { echo "G-ADT-CHECK FAIL (unk ran)"; exit 1; }
+echo "G-ADT-CHECK PASS (duplicate/unknown constructor load rejected, code not run)"
+
+# G-LETREC-PAT: letrec + match-case duplicate/unreachable diagnostics
+run tests/test_letrec.l > $OUT/test_letrec.txt 2>&1 || { echo "G-LETREC-PAT FAIL (letrec run)"; cat $OUT/test_letrec.txt; exit 1; }
+grep -qF '@@LETREC ((true true () ()) 120)@@' $OUT/test_letrec.txt || { echo "G-LETREC-PAT FAIL (letrec out)"; cat $OUT/test_letrec.txt; exit 1; }
+for f in test_pat_dup test_pat_unreach; do
+  if run tests/$f.l > $OUT/$f.txt 2>&1; then
+    echo "G-LETREC-PAT FAIL ($f loaded)"; cat $OUT/$f.txt; exit 1
+  fi
+done
+grep -qF 'match-case: duplicate pattern clause' $OUT/test_pat_dup.txt || { echo "G-LETREC-PAT FAIL (dup msg)"; head -3 $OUT/test_pat_dup.txt; exit 1; }
+grep -qF 'match-case: unreachable clause after _ pattern' $OUT/test_pat_unreach.txt || { echo "G-LETREC-PAT FAIL (unreach msg)"; head -3 $OUT/test_pat_unreach.txt; exit 1; }
+grep -qF 'SHOULD-NOT-RUN' $OUT/test_pat_dup.txt && { echo "G-LETREC-PAT FAIL (dup ran)"; exit 1; }
+grep -qF 'SHOULD-NOT-RUN' $OUT/test_pat_unreach.txt && { echo "G-LETREC-PAT FAIL (unreach ran)"; exit 1; }
+echo "G-LETREC-PAT PASS (letrec mutual recursion; match-case dup/unreach rejected)"
+
+# G-SIG-STATIC: signature literal argument static check
+run tests/test_sig_static.l > $OUT/test_sig_static.txt 2>&1 || { echo "G-SIG-STATIC FAIL (run)"; cat $OUT/test_sig_static.txt; exit 1; }
+grep -qF '@@SIG-OK 6@@' $OUT/test_sig_static.txt || { echo "G-SIG-STATIC FAIL (out)"; cat $OUT/test_sig_static.txt; exit 1; }
+if run tests/test_sig_bad.l > $OUT/test_sig_bad.txt 2>&1; then
+  echo "G-SIG-STATIC FAIL (bad call accepted)"; cat $OUT/test_sig_bad.txt; exit 1
+fi
+grep -qF 'signature: literal argument type mismatch at arg 0: expected number got string' $OUT/test_sig_bad.txt || { echo "G-SIG-STATIC FAIL (msg)"; head -3 $OUT/test_sig_bad.txt; exit 1; }
+grep -qF 'SHOULD-NOT-RUN' $OUT/test_sig_bad.txt && { echo "G-SIG-STATIC FAIL (ran)"; exit 1; }
+echo "G-SIG-STATIC PASS ((sig-add 5)=6; (sig-add \"x\") rejected at expansion)"
+
+# G-MODULE: module prefix namespace + export/import
+run tests/test_module.l > $OUT/test_module.txt 2>&1 || { echo "G-MODULE FAIL (run)"; cat $OUT/test_module.txt; exit 1; }
+grep -qF '@@MODULE (5 14 109 15 10 5)@@' $OUT/test_module.txt || { echo "G-MODULE FAIL (out)"; cat $OUT/test_module.txt; exit 1; }
+if run tests/test_module_bad.l > $OUT/test_module_bad.txt 2>&1; then
+  echo "G-MODULE FAIL (bad export accepted)"; cat $OUT/test_module_bad.txt; exit 1
+fi
+grep -qF 'module: export is not defined in module' $OUT/test_module_bad.txt || { echo "G-MODULE FAIL (msg)"; head -3 $OUT/test_module_bad.txt; exit 1; }
+grep -qF 'SHOULD-NOT-RUN' $OUT/test_module_bad.txt && { echo "G-MODULE FAIL (ran)"; exit 1; }
+echo "G-MODULE PASS (module/import/export (5 14 109 15 10 5); undefined export rejected)"
+
+# G-HYGIENIC: define-hygienic introduced binder freshening
+run tests/test_hygienic.l > $OUT/test_hygienic.txt 2>&1 || { echo "G-HYGIENIC FAIL (run)"; cat $OUT/test_hygienic.txt; exit 1; }
+grep -qF '@@HYG (2 1 8 14 99)@@' $OUT/test_hygienic.txt || { echo "G-HYGIENIC FAIL (out)"; cat $OUT/test_hygienic.txt; exit 1; }
+echo "G-HYGIENIC PASS (hswap! swap (2 1), hadd 8, hlam 14, caller v=99 preserved)"
+
+# G-TAILCALL: tail/musttail marking + deep self-tail recursion
+run tests/test_tailsum.l > $OUT/test_tailsum.txt 2>&1 || { echo "G-TAILCALL FAIL (run)"; cat $OUT/test_tailsum.txt; exit 1; }
+grep -qF '@@TAILSUM 20000100000@@' $OUT/test_tailsum.txt || { echo "G-TAILCALL FAIL (out)"; cat $OUT/test_tailsum.txt; exit 1; }
+grep -qF 'musttail call %oop @"m_%tail-sum.code"' runtime/maru-socket.ll || { echo "G-TAILCALL FAIL (musttail self)"; exit 1; }
+ntc=$(grep -c 'tail call ' runtime/maru-socket.ll || true)
+[ "$ntc" -ge 100 ] || { echo "G-TAILCALL FAIL (ir count $ntc)"; exit 1; }
+if awk '/^define /{f=$0; has=0; tc=0} /getelementptr %oop, %oop\*/{has=1} /tail call /{tc=1} /^}/{if(has&&tc){print f; bad=1}} END{exit bad}' runtime/maru-socket.ll; then :; else echo "G-TAILCALL FAIL (tail call in stack-address function)"; exit 1; fi
+echo "G-TAILCALL PASS (n=200000 tail-sum=20000100000, IR tail call $ntc+self musttail, stack-addr functions 0)"
+
+# G-PE: define-pe partial evaluation/staging
+run tests/test_pe.l > $OUT/test_pe.txt 2>&1 || { echo "G-PE FAIL (run)"; cat $OUT/test_pe.txt; exit 1; }
+grep -qF '@@PE (5 5 1 2 25 27 zero nope)@@' $OUT/test_pe.txt || { echo "G-PE FAIL (out)"; cat $OUT/test_pe.txt; exit 1; }
+grep -qF '@@PE-X1 25@@' $OUT/test_pe.txt || { echo "G-PE FAIL (x1)"; cat $OUT/test_pe.txt; exit 1; }
+grep -qF '@@PE-X2 (let ((x y)) (+ 20 x))@@' $OUT/test_pe.txt || { echo "G-PE FAIL (x2)"; cat $OUT/test_pe.txt; exit 1; }
+echo "G-PE PASS (constant folding; residual let ((x y)) (+ 20 x))"
+
+# G-ARITH-PEEP: arithmetic word-register alias peephole
+run tests/test_arith_chain.l > $OUT/test_arith_chain.txt 2>&1 || { echo "G-ARITH-PEEP FAIL (run)"; cat $OUT/test_arith_chain.txt; exit 1; }
+grep -qF '@@ARITH (-1 14 299)@@' $OUT/test_arith_chain.txt || { echo "G-ARITH-PEEP FAIL (out)"; cat $OUT/test_arith_chain.txt; exit 1; }
+np=$(grep -c 'ptrtoint %oop' runtime/maru-socket.ll || true)
+[ "$np" -le 5400 ] || { echo "G-ARITH-PEEP FAIL (ptrtoint %oop $np > 5400)"; exit 1; }
+echo "G-ARITH-PEEP PASS (arith-chain (-1 14 299), ptrtoint %oop $np)"
+
+# G-ADT-NESTED: match-data nested constructor patterns + fallback chain
+run tests/test_adt_nested.l > $OUT/test_adt_nested.txt 2>&1 || { echo "G-ADT-NESTED FAIL (run)"; cat $OUT/test_adt_nested.txt; exit 1; }
+grep -qF '@@NESTED (zero one two (succ 7) zz (z 9) (x 8) (both 8 9))@@' $OUT/test_adt_nested.txt || { echo "G-ADT-NESTED FAIL (out)"; cat $OUT/test_adt_nested.txt; exit 1; }
+echo "G-ADT-NESTED PASS (nested patterns + same top ctor fallback)"
+
+# G-PE-REC: recursive define-pe runtime fallback
+run tests/test_pe_rec.l > $OUT/test_pe_rec.txt 2>&1 || { echo "G-PE-REC FAIL (run)"; cat $OUT/test_pe_rec.txt; exit 1; }
+grep -qF '@@PREC (1 120 3628800 55 720 610)@@' $OUT/test_pe_rec.txt || { echo "G-PE-REC FAIL (out)"; cat $OUT/test_pe_rec.txt; exit 1; }
+grep -qF '@@PREC-X (* 4 (* 3 (* 2 (* 1 1))))@@' $OUT/test_pe_rec.txt || { echo "G-PE-REC FAIL (exp)"; cat $OUT/test_pe_rec.txt; exit 1; }
+echo "G-PE-REC PASS (constant pfact/pfibo; dynamic pfact 6=720, pfibo 15=610)"
+
+# G-ADT-QUOTE: quoted symbol tag comparisons (no string->symbol)
+run tests/test_adt_quote.l > $OUT/test_adt_quote.txt 2>&1 || { echo "G-ADT-QUOTE FAIL (run)"; cat $OUT/test_adt_quote.txt; exit 1; }
+grep -qF '@@ADTQ (0 1 3)@@' $OUT/test_adt_quote.txt || { echo "G-ADT-QUOTE FAIL (out)"; cat $OUT/test_adt_quote.txt; exit 1; }
+grep -qF '(quote o0)' $OUT/test_adt_quote.txt || { echo "G-ADT-QUOTE FAIL (quote ctor)"; cat $OUT/test_adt_quote.txt; exit 1; }
+if grep -qF 'string->symbol' $OUT/test_adt_quote.txt; then echo "G-ADT-QUOTE FAIL (string->symbol present)"; cat $OUT/test_adt_quote.txt; exit 1; fi
+echo "G-ADT-QUOTE PASS (ADTQ (0 1 3), quoted constructor tags, no string->symbol)"
+
+echo "V0001-MARU-ALL-PASS"

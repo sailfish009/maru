@@ -1,0 +1,12 @@
+;;; 0520: Bel 폼 — uvar / dyn / defopt
+(emit "BEL-UVAR" (list (uvar-of "zz") (uvar-of "zz") (equal (uvar-of "ww") (uvar-of "ww"))))
+(define bv 1)
+(define-function dyn-t () (list (dyn bv 2 bv) bv))
+(emit "BEL-DYN" (dyn-t))
+(emit "BEL-DYN-NEST" (list (dyn bv 5 (dyn bv 7 bv)) bv))
+(defopt addo (a (o b 10)) (+ a b))
+(emit "BEL-OPT" (list (addo 5) (addo 5 2)))
+(defopt two (a (o b 1) (o c 2)) (list a b c))
+(emit "BEL-OPT2" (list (two 1) (two 1 9) (two 1 9 8)))
+(emit "BEL-RESET" (begin (uvar-reset "zz") (uvar-of "zz")))
+(emit "BEL-ADT-DISTINCT" (equal (adt-fresh) (adt-fresh)))

@@ -1,0 +1,13 @@
+repository=https://github.com/attila-lendvai/maru
+commit=3566784a063abbff264a249d6b061cf18afccd06
+backend=llvm
+platform=linux
+target=x86_64-unknown-linux-gnu
+source_root=src/maru
+license=LICENSE.maru
+runtime=maru-compiler
+ordinary_seed=bootstrap/maru-seed
+source_payload_generator=src/maru/tools-for-build/self-image-generator.l
+self_reproduction=true
+rebuild_uses_current_external_sources=true
+reproduce_uses_embedded_snapshot=true

@@ -1,0 +1,10 @@
+;;; 0549: define-hygienic avoids variable capture by introduced binders
+(define-hygienic hswap! (a b)
+  `(let ((tmp ,a)) (set ,a ,b) (set ,b tmp)))
+(define-hygienic hadd (x y)
+  `(let ((acc ,x)) (+ acc ,y)))
+(define-hygienic hlam (x)
+  `((lambda (v) (+ v ,x)) 10))
+(let ((tmp 1) (x 2))
+  (hswap! tmp x)
+  (emit "HYG" (list tmp x (hadd 5 3) (hlam 4) (let ((v 99)) v))))

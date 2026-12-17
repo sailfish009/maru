@@ -1,0 +1,5 @@
+(define FORM (list 'define-function 'dynfn (list 'x) (list '+ 'x 1)))
+(emit "FM-EVAL" (eval FORM))
+(emit "FM-CALL" (dynfn 5))
+(emit "FM-FORMDEF" (if (defined? 'define-form) 'yes 'no))
+(emit "FM-MACROVAL" (if (defined? 'macro) 'yes 'no))
