@@ -1,3 +1,8 @@
 src/maru/boot.l
 src/maru/source/arc.l
 src/maru/source/conversion.l
+src/maru/source/arena.l
+src/maru/source/sparse.l
+src/maru/source/nondet.l
+src/maru/source/checkpoint.l
+src/maru/source/dectree.l

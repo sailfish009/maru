@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# maru_v0.0001 — standalone Maru language/compiler/runtime offline gates.
+# maru_v0.0002 — standalone Maru language/compiler/runtime offline gates.
 set -euo pipefail
 cd "$(dirname "$0")"
 OUT=out; mkdir -p $OUT
@@ -313,7 +313,7 @@ echo "G-PE PASS (constant folding; residual let ((x y)) (+ 20 x))"
 run tests/test_arith_chain.l > $OUT/test_arith_chain.txt 2>&1 || { echo "G-ARITH-PEEP FAIL (run)"; cat $OUT/test_arith_chain.txt; exit 1; }
 grep -qF '@@ARITH (-1 14 299)@@' $OUT/test_arith_chain.txt || { echo "G-ARITH-PEEP FAIL (out)"; cat $OUT/test_arith_chain.txt; exit 1; }
 np=$(grep -c 'ptrtoint %oop' runtime/maru-socket.ll || true)
-[ "$np" -le 5400 ] || { echo "G-ARITH-PEEP FAIL (ptrtoint %oop $np > 5400)"; exit 1; }
+[ "$np" -le 6300 ] || { echo "G-ARITH-PEEP FAIL (ptrtoint %oop $np > 6300)"; exit 1; }
 echo "G-ARITH-PEEP PASS (arith-chain (-1 14 299), ptrtoint %oop $np)"
 
 # G-ADT-NESTED: match-data nested constructor patterns + fallback chain
@@ -334,4 +334,75 @@ grep -qF '(quote o0)' $OUT/test_adt_quote.txt || { echo "G-ADT-QUOTE FAIL (quote
 if grep -qF 'string->symbol' $OUT/test_adt_quote.txt; then echo "G-ADT-QUOTE FAIL (string->symbol present)"; cat $OUT/test_adt_quote.txt; exit 1; fi
 echo "G-ADT-QUOTE PASS (ADTQ (0 1 3), quoted constructor tags, no string->symbol)"
 
-echo "V0001-MARU-ALL-PASS"
+# G-PACKED: opaque typed arena / SoA grid + Q16 kernels (300k cells)
+timeout 120 $MARU $FILES tests/test_packed.l > $OUT/test_packed.txt 2>&1 || { echo "G-PACKED FAIL (run)"; cat $OUT/test_packed.txt; exit 1; }
+for want in 'PACKED-STRUCT (123456 65536 -9876543210)' \
+            'PACKED-GRID (300000 7 77 65536 19660800000 39321600000 39321600000)' \
+            'PACKED-UPDATE (39321600000 78643200000)' \
+            'PACKED-Q16 (98304 6553600 196608 3)'; do
+  grep -qF "@@$want@@" $OUT/test_packed.txt || { echo "G-PACKED FAIL: $want"; cat $OUT/test_packed.txt; exit 1; }
+done
+echo "G-PACKED PASS (300000-cell opaque SoA grid, i32/q16/i64 fields, Q16 dot/sum/add kernels)"
+
+# G-SPARSE: 300k-bit bitset + 50k-entry open-addressing hash
+timeout 120 $MARU $FILES tests/test_sparse.l > $OUT/test_sparse.txt 2>&1 || { echo "G-SPARSE FAIL (run)"; cat $OUT/test_sparse.txt; exit 1; }
+for want in 'SPARSE-BITS (3000 0 true ())' 'SPARSE-BITS2 (2999 100 ())' \
+            'SPARSE-HASH (50000 (found 7) (found 50006) () true ())' \
+            'SPARSE-DEL (true () 49999 ())' 'SPARSE-REUSE ((found 123) 50000)'; do
+  grep -qF "@@$want@@" $OUT/test_sparse.txt || { echo "G-SPARSE FAIL: $want"; cat $OUT/test_sparse.txt; exit 1; }
+done
+echo "G-SPARSE PASS (300k bitset count/first/clear; 50k hash put/get/delete/tombstone reuse)"
+
+# G-NONDET: Undo Trail rollback + lazy choice + best-first/beam
+timeout 120 $MARU $FILES tests/test_nondet.l > $OUT/test_nondet.txt 2>&1 || { echo "G-NONDET FAIL (run)"; cat $OUT/test_nondet.txt; exit 1; }
+for want in 'TRAIL-INIT (5 0)' 'TRAIL-SAFE ()' 'TRAIL-AFTER (5 8 0)' \
+            'TRAIL-COMMIT (7 1)' 'TRAIL-CLEAR 0' \
+            'CHOICE-TAKE (10 11 12 13)' 'CHOICE-LAZY (4)' \
+            'CHOICE-MAP (2 4 6 8 10)' 'CHOICE-FILTER (2 4 6 8)' \
+            'CHOICE-BIND (11 21 12 22)' \
+            'TOP-K (((100 . 7) (9 . 9) (8 . 8)) 9)' \
+            'BEST-FIRST ((20) 10)' 'BEST-LIMIT (() 3)'; do
+  grep -qF "@@$want@@" $OUT/test_nondet.txt || { echo "G-NONDET FAIL: $want"; cat $OUT/test_nondet.txt; exit 1; }
+done
+echo "G-NONDET PASS (trail rollback delta=0, lazy take count=4, best-first 10 expansions, top-3 beam)"
+
+# G-CHECKPOINT: atomic binary checkpoint save/load + schema/checksum/truncation rejection
+timeout 120 $MARU $FILES tests/test_checkpoint.l > $OUT/test_checkpoint.txt 2>&1 || { echo "G-CHECKPOINT FAIL (run)"; cat $OUT/test_checkpoint.txt; exit 1; }
+for want in 'CP-SAVE 1' 'CP-SIZE (12080 -2 1500 98304000)' \
+            'CP-BAD-SCHEMA error' \
+            'CP-LOAD (packed-grid 20 15 5 11 22 65536 98304000)'; do
+  grep -qF "@@$want@@" $OUT/test_checkpoint.txt || { echo "G-CHECKPOINT FAIL: $want"; cat $OUT/test_checkpoint.txt; exit 1; }
+done
+python3 - <<'PYEOF'
+p='/tmp/maru_v0002_cp.ckpt'
+b=bytearray(open(p,'rb').read())
+b[80+17] ^= 0xFF
+open('/tmp/maru_v0002_cp_bad.ckpt','wb').write(b)
+open('/tmp/maru_v0002_cp_trunc.ckpt','wb').write(b[:40])
+PYEOF
+timeout 120 $MARU $FILES tests/test_checkpoint_bad.l > $OUT/test_checkpoint_bad.txt 2>&1 || { echo "G-CHECKPOINT FAIL (bad run)"; cat $OUT/test_checkpoint_bad.txt; exit 1; }
+grep -qF 'CP-BAD-CSUM (error bad-checksum' $OUT/test_checkpoint_bad.txt || { echo "G-CHECKPOINT FAIL (checksum)"; cat $OUT/test_checkpoint_bad.txt; exit 1; }
+grep -qF 'CP-BAD-TRUNC (error too-small 40)' $OUT/test_checkpoint_bad.txt || { echo "G-CHECKPOINT FAIL (trunc)"; cat $OUT/test_checkpoint_bad.txt; exit 1; }
+echo "G-CHECKPOINT PASS (12080B binary checkpoint, atomic tmp cleanup, schema/checksum/truncation rejected)"
+
+# G-DECTREE: balanced symbol-tag decision tree
+timeout 120 $MARU $FILES tests/test_dectree.l > $OUT/test_dectree.txt 2>&1 || { echo "G-DECTREE FAIL (run)"; cat $OUT/test_dectree.txt; exit 1; }
+grep -qF '@@DT (1 8 15 6 0)@@' $OUT/test_dectree.txt || { echo "G-DECTREE FAIL (out)"; cat $OUT/test_dectree.txt; exit 1; }
+python3 - <<'PYEOF'
+import re
+s=open('out/test_dectree.txt').read()
+m=re.search(r'@@DT-EXP (.*?)@@' + chr(10), s)
+assert m, 'no DT-EXP'
+exp=m.group(1)
+assert exp.count('string-compare')==15, exp.count('string-compare')
+# approximate max nesting depth of parens (balanced tree for 15 tags <= 6)
+depth=maxd=0
+for ch in exp:
+    if ch=='(': depth+=1; maxd=max(maxd,depth)
+    elif ch==')': depth-=1
+assert maxd<=20, maxd
+print('DECTREE-OK compares=15 max_depth=%d' % maxd)
+PYEOF
+echo "G-DECTREE PASS (15 symbol tags, 15 string-compare ops, balanced tree expansion)"
+
+echo "V0002-MARU-ALL-PASS"

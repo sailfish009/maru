@@ -1,6 +1,10 @@
-# maru (yet another maru dialect) v0.0001
+# maru v0.0002
 
-Standalone extraction of the **Maru** implementation from `dlm_v0.0556`.
+Standalone **Maru** implementation (`maru_v0.0002`), separated from `dlm_v0.0557`.
+Version 0.0002 adds the large-cell / nondeterministic deductive-learning kernel
+features: opaque packed SoA arenas, non-boxing typed/Q16 primitives, Undo Trail,
+lazy choice/best-first search, bitset/open-address hash, atomic binary checkpoints,
+and balanced decision-tree dispatch.
 This tree contains only the Maru runtime/compiler sources, build and self-host tools,
 Maru language/compiler/runtime tests, and Maru documentation. DLM (`src/dlm`, `data/`,
 agent/dialogue/network-provider code) is not included.
@@ -11,16 +15,27 @@ agent/dialogue/network-provider code) is not included.
   LLVM compiler (`source/compiler/`), platforms/C shims (`source/platforms/`, `source/c/`),
   language modules (`bel.l`, `adt.l`, `pattern.l`, `patc.l`, `arc.l`, `signature.l`, ...),
   `boot.l`, and `tools-for-build/`.
-- `channel.lst` — core channel: `src/maru/boot.l` + `src/maru/source/arc.l` +
-  `src/maru/source/conversion.l`.
+- `channel.lst` — core channel: `src/maru/boot.l`, `arc.l`, `conversion.l`,
+  `arena.l`, `sparse.l`, `nondet.l`, `checkpoint.l`, `dectree.l`.
+- `source/c/maru_packed.c` — native freestanding primitives for typed memory, Q16 kernels,
+  integer hash, bitset, FNV-1a checksum and atomic checkpoint syscalls (linked by the build).
 - `runtime/seed/maru-seed` — ordinary seed used to rebuild the compiler-source image.
 - `runtime/maru-socket` (+ `.ll`, `.payloads.json`) — built compiler-source runtime.
 - `tools/build_maru_socket.sh` — rebuild `runtime/maru-socket` from the seed.
 - `tools/selfhost_fixedpoint.sh` — self-host fixed point check (seed -> image0 -> image1...).
-- `verify.sh` / `verify_all.sh` — standalone Maru gates and fixed-point verification.
+- `verify.sh` / `verify_all.sh` — standalone Maru gates (39 gates) and fixed-point verification.
+- New v0.0002 language modules:
+  - `arena.l`: `define-packed-struct` / `define-packed-grid` opaque SoA arenas with
+    typed field access (`i8/i16/i32/i64/q16/bit`) and Q16 dot/add/sum/fill kernels.
+  - `sparse.l`: memory-block bitset (`bitset-*`) and open-addressing integer hash (`hash-*`).
+  - `nondet.l`: byte-granular Undo Trail (`trail-*`, `with-branch`) and lazy choice streams /
+    best-first / bounded top-K beam (`choice-*`, `best-first`, `choice-top-k`).
+  - `checkpoint.l`: atomic binary header+payload checkpoint (`checkpoint-save/load`,
+    `packed-grid-save/load`, schema hash + FNV-1a checksum + rename).
+  - `dectree.l`: balanced symbol-tag decision-tree form `match-dt`.
 - `tests/` — Maru-only fixtures + support helpers (`emit`, `l-len`, `l-nth`, `l-map`).
 - `maru_dialect.md` — the Lisp dialect this tree uses.
-- `docs/release-0001.md` — extraction note and verified feature summary.
+- `docs/release-0001.md`, `docs/release-0002.md` — release notes and verified feature summary.
 
 ## Building from source
 
@@ -58,13 +73,13 @@ The script is a thin driver around `src/maru/tools-for-build/build-compiler-imag
    then runs the seed binary with `-O` over the bootstrapping chain
    (`prepare` → `boot.l` → `host-ready` → `early` → `boot.l` → `late` → `load-platform` →
    `image/eval.l` → `run-compiler`) to emit `compiler.ll`.
-3. Compiles the C shims (`array_view_join.c`, `maru_crypto_shim.c`; with BearSSL also
-   `maru_bearssl.c`, `maru_tls.c`, `maru_ta.c`, `maru_dns.c`, and all BearSSL objects) with
-   freestanding flags (`-ffreestanding -fno-stack-protector -fno-builtin`).
+3. Compiles the C shims (`array_view_join.c`, `maru_crypto_shim.c`, `maru_packed.c`; with
+   BearSSL also `maru_bearssl.c`, `maru_tls.c`, `maru_ta.c`, `maru_dns.c`, and all BearSSL
+   objects) with freestanding flags (`-ffreestanding -fno-stack-protector -fno-builtin`).
 4. Links the emitted LLVM IR and C objects as a static freestanding ELF
    (`clang -O3 -fPIE -nostdlib -nostartfiles -ffreestanding ... -Wl,-Bstatic,-no-pie`) and writes:
-   - `runtime/maru-socket` (executable, ~1.2 MB in the reference build),
-   - `runtime/maru-socket.ll` (LLVM IR, ~41.8k lines / ~2.2 MB),
+   - `runtime/maru-socket` (executable, ~1.28 MB in the reference build),
+   - `runtime/maru-socket.ll` (LLVM IR, ~47.9k lines / ~2.5 MB),
    - `runtime/maru-socket.payloads.json` (embedded-source manifest).
 
 A normal build takes roughly 30–35 seconds on the reference machine and ends with
@@ -96,7 +111,7 @@ bash tools/selfhost_fixedpoint.sh
 ### 3. Verify
 
 ```bash
-bash verify.sh        # offline Maru language/compiler/runtime gates (34 gates)
+bash verify.sh        # offline Maru language/compiler/runtime gates (39 gates)
 bash verify_all.sh    # verify.sh + self-host fixed point
 ```
 
@@ -128,6 +143,7 @@ bash verify_all.sh             # gates + self-host fixed point
 
 ## Origin and license
 
-Maru is vendored under `LICENSE.maru`; see `maru.lock`. The extraction is taken from the
-Maru portion of `dlm_v0.0556` (Maru feature work through dlm 0556: 0521-0556). The DLM
-logical kernel and agent are intentionally not part of this tree.
+Maru is vendored under `LICENSE.maru`; see `maru.lock`. The base extraction is taken from the
+Maru portion of `dlm_v0.0556` (features 0521-0556); `maru_v0.0002` adds the packed-arena,
+nondeterministic, sparse-index, checkpoint and decision-tree modules above. The DLM logical
+kernel and agent are intentionally not part of this tree.

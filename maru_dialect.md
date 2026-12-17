@@ -1,4 +1,4 @@
-# Maru dialect — syntax and language manual (maru_v0.0001)
+# Maru dialect — syntax and language manual (maru_v0.0002)
 
 This manual describes the Maru dialect in this standalone tree (`/research/maru_v0.0001`,
 extracted from `dlm_v0.0556`). The core is upstream Maru; the additions marked *dialect*
@@ -11,8 +11,9 @@ Run a file or the REPL:
     ./runtime/maru-socket $(tr '\n' ' ' < channel.lst) your.l
     ./maru-repl.sh
 
-`channel.lst` loads `src/maru/boot.l`, `src/maru/source/arc.l`, and
-`src/maru/source/conversion.l`. `boot.l` itself requires the core language modules
+`channel.lst` loads `src/maru/boot.l`, `src/maru/source/arc.l`,
+`src/maru/source/conversion.l`, `arena.l`, `sparse.l`, `nondet.l`, `checkpoint.l`, and
+`dectree.l`. `boot.l` itself requires the core language modules
 (`bel.l`, `adt.l`, `pattern.l`, `patc.l`, `signature.l`, ...).
 `tests/support.l` is a test-only helper file (`emit`, `l-len`, `l-nth`, `l-map`,
 `l-append`), not part of the core channel.
@@ -422,7 +423,106 @@ templates are not alpha-converted.
 
 ---
 
-## 15. Pitfalls that cost real debugging time
+## 15. Packed typed arenas and Q16 kernels (`arena.l`, `maru_packed.c`, v0.0002)
+
+Large cell spaces use a single opaque `<memory-block>` arena (GC scans one object; no per-cell
+closures or `<cell-64>` boxing). Declarative SoA schemas:
+
+    (define-packed-struct POINT ((x i32) (y q16) (z i64)))
+    (define p (POINT-new))
+    (POINT-set! p 'x 123456)
+    (POINT-ref p 'x)                 ; → 123456
+
+    (define-packed-grid CELL ((tag i32) (w q16) (s q16)))
+    (define g (CELL-new 100 100 30))  ; 300000 cells, stride 12 bytes = 3.6 MB
+    (CELL-fill! g 'w 65536)           ; 1.0 in Q16 across all cells
+    (CELL-set! g 99 99 29 'tag 77)
+    (CELL-ref g 99 99 29 'tag)        ; → 77
+    (CELL-dot g 'w 's)                ; Q16 dot product (native kernel)
+    (CELL-sum g 'w) (CELL-add! g 'w 65536) (CELL-n g) (CELL-index g x y z)
+
+Field types: `i8 i16 i32 i64 q16 bit` (width 1/2/4/8/4/1 bytes; little-endian). `q16` is a
+signed 32-bit fixed-point raw value (1.0 = 65536); use `(mb-q16-mul a b)`, `(mb-q16-div a b)`,
+`(q16-from-int n)`, `(q16-to-int x)`. Grid index is `x + w*(y + h*z)`; the arena is zeroed on
+creation. `define-packed-grid NAME ...` also defines `NAME-new`, `NAME-ref`, `NAME-set!`,
+`NAME-dot`, `NAME-add!`, `NAME-sum`, `NAME-fill!`, `NAME-index`, and `NAME-n`.
+
+## 16. Sparse index structures (`sparse.l`, v0.0002)
+
+    (define bs (bitset-new 300000))   ; opaque memory-block, 37.5 KB
+    (bitset-set! bs 100) (bitset-test bs 100) ; → true
+    (bitset-count bs) (bitset-first bs)       ; count / lowest set bit or -1
+    (bitset-clear! bs 100)
+
+    (define h (hash-new 131072))      ; power-of-two capacity >= expected
+    (hash-put! h 42 1234)             ; 64-bit integer key/value
+    (hash-get h 42)                   ; → (found 1234)
+    (hash-get h 7)                    ; → ()
+    (hash-has? h 42) (hash-del! h 42) (hash-count h)
+
+Hash is open-addressing with tombstones (state/key/value in a 24-byte opaque arena entry);
+lookup/insert/delete are O(1) expected via a native C probe. `hash-count` scans the capacity.
+
+## 17. Undo Trail and nondeterministic choice (`nondet.l`, v0.0002)
+
+Undo Trail records only modified packed bytes:
+
+    (define m (trail-mark))
+    (trail-set! mb byte-offset width value)
+    (trail-grid-set! g x y z field value)
+    (trail-rollback m)                ; restore entries above mark (O(delta))
+    (trail-commit m) (trail-clear!) (trail-depth) (trail-count)
+
+`(with-branch body...)` marks the trail, runs the body, rolls back to the mark and re-raises on
+an error; normal exit keeps changes and trail entries for an enclosing branch. Wrap a failing
+branch with `(safe (with-branch ...))` to observe rollback and continue.
+
+Lazy choice streams are `()` or `(value . thunk)`:
+
+    (choice-of-range 0 100) (choice-of-list xs)
+    (choice-take n s) (choice-map f s) (choice-filter p s)
+    (choice-append s1 s2) (choice-bind s f)
+
+`choice-take` forces only the needed nodes (`choice-take 4` forces 4). Best-first search over a
+tree:
+
+    (best-first start expand score accept? max-results max-expansions)
+    ; → ((results...) expansions)
+
+`expand(node)` returns a list of children; `score(node)` is numeric; nodes are popped in
+descending score order and only popped non-accept nodes are expanded/counted. Bounded top-K
+scan over a stream: `(choice-top-k k stream score)` → `((score . value)... evaluated)`.
+
+## 18. Atomic binary checkpoints (`checkpoint.l`, v0.0002)
+
+Checkpoints are 80-byte header + raw payload: header words
+`[magic=0x4D415255, version=1, width, height, depth, schema-hash, kernel-count,
+payload-bytes, FNV-1a(payload), reserved]` (little-endian i64).
+
+    (packed-grid-save "/tmp/g.ckpt" g)       ; atomic: write .tmp, fsync, rename
+    (packed-grid-load 'CELL "/tmp/g.ckpt")    ; grid record or (error reason ...)
+    (checkpoint-save path w h d schema-hash kernel-count mb base payload-bytes)
+    (checkpoint-load path)                    ; → (ok w h d schema kc pb mb payload-offset)
+
+Load rejects bad magic/version/size/schema/checksum (`(error bad-checksum ...)` etc). The loaded
+grid references the loaded memory-block with payload base offset 80; no payload copy is needed.
+`.tmp` is renamed away on success and removed on write failure.
+
+## 19. Decision-tree tag dispatch (`dectree.l`, v0.0002)
+
+    (match-dt x
+      (red 1) (green 2) (blue 3) (cyan 4) (magenta 5)
+      (yellow 6) (black 7) (white 8) (orange 9) (purple 10)
+      (pink 11) (brown 12) (gray 13) (lime 14) (navy 15)
+      (_ 0))
+
+Literal symbol tags (optional `_` fallback) are sorted and compiled into a balanced binary tree
+using `string-compare` on the symbol name (depth O(log n), each key one compare). `match-data`
+continues to handle ADT constructor/nested patterns as in §8.
+
+---
+
+## 20. Pitfalls that cost real debugging time
 
 | trap | rule |
 |---|---|
@@ -443,3 +543,7 @@ templates are not alpha-converted.
 | `define-pe` | names are forms (not first-class values); dynamic args use `NAME__pe` fallback |
 | `module` | prefix namespace only; `define-constant` becomes `define`; no macro export |
 | bootstrap | the seed predates `safe`/`onerr`; do not call them in code executed by `runtime/seed/maru-seed` during bootstrap |
+| packed grid | `define-packed-grid NAME` generates `NAME-new/ref/set!/dot/add!/sum/fill!/index/n`; grid index is `x + w*(y + h*z)`; schemas are global at expansion time |
+| checkpoint | header is 80 bytes + payload; loaded grid keeps `base=80` in the same memory-block; save/load require schema hash match |
+| nondet | `with-branch` re-raises on error; use `(safe (with-branch ...))` to catch a failing branch; `trail-clear!` drops committed trail entries |
+| match-dt | tags are literal symbols (not variables/patterns); `_` is fallback; uses `string-compare` on symbol strings |

@@ -36,10 +36,12 @@ fi
 clang -O3 -c "$ROOT/source/c/array_view_join.c" -I"$ROOT/source/c" -o "$WORK/array_view_join.o"
 # dlm 0.0455: freestanding C 셔틀 + mbedtls crypto (SHA-256) 를 링크한다.
 clang -O2 -fno-builtin -fno-stack-protector -c "$ROOT/source/c/maru_crypto_shim.c" -I"$ROOT/source/c" -o "$WORK/maru_crypto_shim.o"
+# maru v0.0002: packed arena / hash / bitset / checkpoint primitives
+clang -O2 -fno-builtin -fno-stack-protector -c "$ROOT/source/c/maru_packed.c" -I"$ROOT/source/c" -o "$WORK/maru_packed.o" || exit 1
 CRYPTO_LIB=""
 # dlm 0.0456: BearSSL freestanding 서브셋을 링크한다 (소스에서 빌드, distro 아카이브 아님).
 BRSSL="${BEARSSL_DIR:-/research/BearSSL}"
-OBJS="$WORK/array_view_join.o $WORK/maru_crypto_shim.o $WORK/maru_bearssl.o"
+OBJS="$WORK/array_view_join.o $WORK/maru_crypto_shim.o $WORK/maru_packed.o $WORK/maru_bearssl.o"
 if [[ -d "$BRSSL/src" ]]; then
   mkdir -p "$WORK/br"
   BRFLAGS="-O2 -ffreestanding -fno-stack-protector -fno-builtin -mstackrealign -I$BRSSL/inc -I$BRSSL/src"
