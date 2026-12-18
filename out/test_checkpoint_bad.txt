@@ -1,0 +1,2 @@
+@@CP-BAD-CSUM (error bad-checksum -2733077558661692930 -4040533141075644885)@@
+@@CP-BAD-TRUNC (error too-small 40)@@

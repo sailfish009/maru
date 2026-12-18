@@ -1,0 +1,7 @@
+echo listening 9999
+Traceback (most recent call last):
+  File "/research/maru_v0.0005/tools/echo_server.py", line 6, in <module>
+    s.bind(("127.0.0.1",PORT)); s.listen(8); s.settimeout(60)
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^
+OSError: [Errno 98] Address already in use
+echo listening 9999

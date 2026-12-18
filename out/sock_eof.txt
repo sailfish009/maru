@@ -1,0 +1,4 @@
+@@CONNECT 0@@
+@@SEND 5@@
+@@EOFBYTES 10@@
+@@CLOSE true@@

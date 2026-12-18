@@ -1,0 +1,29 @@
+@@AB-BEFORE 1@@
+
+error: (uncatchable)
+[34m  0[0m: error.0+2
+	callee:	[32mExpr<? args.2+0>[0m
+	arg 0:	uncatchable
+[34m  1[0m: apply
+	callee:	[32mExpr<? args.2+0>[0m
+	arg 0:	uncatchable
+[34m  2[0m: Fixed<.if>
+	callee:	[32mFixed<.if>[0m
+	arg 0:	error-hook.0+3
+	arg 1:	(error-hook.0+3 args.2+0)
+	arg 2:	(error-abort.0+10 args.2+0)
+[34m  3[0m: apply
+	callee:	[32m.if[0m
+	arg 0:	error-hook.0+3
+	arg 1:	(error-hook.0+3 args.2+0)
+	arg 2:	(error-abort.0+10 args.2+0)
+[34m  4[0m: error-abort.0+10
+	callee:	[32mExpr<error-abort args.2+0>[0m
+	arg 0:	(uncatchable)
+[34m  5[0m: apply
+	callee:	[32mExpr<error-abort args.2+0>[0m
+	arg 0:	(uncatchable)
+[34m  6[0m: abort.0+216
+	callee:	[32m.abort[0m
+[34m  7[0m: apply
+	callee:	[32m.abort[0m

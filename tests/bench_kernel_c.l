@@ -1,0 +1,13 @@
+;;; bench C Q16 matvec: 32x32, 200 calls
+(define-function mk (n v)
+  (let ((b (memory-block (* n 8))) (i 0))
+    (while (< i n) (mb-typed-store b (* i 8) 8 v) (set i (+ i 1))) b))
+(define W (mk 1024 65536))
+(define X (mk 32 32768))
+(define O (mk 32 0))
+(define D (mk 1 0))
+(define R 0)
+(while (< R 20000)
+  (mb-q16-matvec O 0 W 0 X 0 32 32 D -1)
+  (set R (+ R 1)))
+(emit "BENCH-C-DONE" R)

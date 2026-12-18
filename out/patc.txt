@@ -1,0 +1,7 @@
+@@PATC-ALL true@@
+@@PATC-N 15@@
+@@PATC-SAMPLE1 (ok ((X . 3)))@@
+@@PATC-SAMPLE2 (no-match)@@
+@@PATC-SAMPLE3 (ok ((Y . 8) (X . 9)))@@
+@@PATC-ISTEPS 9@@
+@@PATC-CSTEPS 0@@

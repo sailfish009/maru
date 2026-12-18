@@ -84,7 +84,7 @@
 ;; TODO decide where the DEFINE-VM-FUNCTION should be and make it uniform
 (define-vm-function memory-block ((capacity <long> 0))
   (make <memory-block>
-    (size	(box <long> 0))
+    (size	(box <long> capacity))
     (elements	(when (> capacity 0)
                   (allocate-data capacity)))))
 
@@ -283,6 +283,8 @@
 (define-C-function c-maru-bitset-test long maru_bitset_test (long long))
 (define-C-function c-maru-bitset-count long maru_bitset_count (long long))
 (define-C-function c-maru-bitset-first long maru_bitset_first (long long))
+(define-C-function c-maru-bitset-next long maru_bitset_next (long long long))
+(define-C-function c-maru-grid-collect-active long maru_grid_collect_active (long long long long long long))
 (define-C-function c-maru-fnv1a long maru_fnv1a (long long long))
 (define-C-function c-maru-file-size long maru_file_size (long))
 (define-C-function c-maru-file-write long maru_file_write_all (long long long long long))
@@ -335,6 +337,12 @@
   (box <long> (c-maru-bitset-count (<memory-block>-elements blk) nbits)))
 (define-vm-function (bitset-raw-first ()) ((blk <memory-block>) (nbits <long>))
   (box <long> (c-maru-bitset-first (<memory-block>-elements blk) nbits)))
+(define-vm-function (bitset-raw-next ()) ((blk <memory-block>) (nbits <long>) (start <long>))
+  (box <long> (c-maru-bitset-next (<memory-block>-elements blk) nbits start)))
+(define-vm-function (mb-grid-collect-active ()) ((blk <memory-block>) (n <long>) (stride <long>)
+                                                 (off <long>) (base <long>) (bs <memory-block>))
+  (box <long> (c-maru-grid-collect-active (<memory-block>-elements blk) n stride off base
+                                           (<memory-block>-elements bs))))
 (define-vm-function (mb-fnv1a ()) ((blk <memory-block>) (off <long>) (n <long>))
   (box <long> (c-maru-fnv1a (<memory-block>-elements blk) off n)))
 (define-vm-function (cp-file-size ()) ((path <string>))
@@ -347,3 +355,185 @@
   (box <long> (c-maru-file-read (string->C-string path) (<memory-block>-elements blk) off cap)))
 (define-vm-function (cp-file-unlink ()) ((path <string>))
   (box <long> (c-maru-file-unlink (string->C-string path))))
+;;; maru v0.0003: opaque Q16 tensor kernels over contiguous i64 memory-block elements.
+;;; Element offsets are passed in units of i64 elements (8 bytes each).
+(define-C-function c-maru-q16-matvec long maru_q16_matvec (long long long long long long long long long long))
+(define-C-function c-maru-q16-linear-bwd long maru_q16_linear_bwd (long long long long long long long long long long long long))
+(define-C-function c-maru-q16-topk long maru_q16_topk (long long long long long long))
+(define-C-function c-maru-q16-softmax long maru_q16_softmax (long long long long long))
+(define-C-function c-maru-q16-layernorm long maru_q16_layernorm (long long long long long long long long long))
+(define-C-function c-maru-q16-adam-step long maru_q16_adam_step (long long long long long long long long long long long long))
+(define-C-function c-maru-q16-adam-step-hi long maru_q16_adam_step_hi (long long long long long long long long long long long long long long long long))
+(define-C-function c-maru-q16-sign-step long maru_q16_sign_step (long long long long long long long))
+(define-C-function c-maru-q16-ln-bwd long maru_q16_ln_bwd (long long long long long long long long long long long long long))
+(define-C-function c-maru-q16-attn-fwd long maru_q16_attn_fwd (long long long long long long long long long long long long long long long long))
+(define-C-function c-maru-q16-attn-bwd long maru_q16_attn_bwd (long long long long long long long long long long long long long long long long long long long long long long))
+(define-C-function c-maru-q16-matvec-rows long maru_q16_matvec_rows (long long long long long long long long long long long))
+(define-C-function c-maru-q16-linear-bwd-rows long maru_q16_linear_bwd_rows (long long long long long long long long long long long long long))
+(define-C-function c-maru-q16-layernorm-rows long maru_q16_layernorm_rows (long long long long long long long long long long))
+(define-C-function c-maru-q16-ln-bwd-rows long maru_q16_ln_bwd_rows (long long long long long long long long long long long long long long))
+(define-C-function c-maru-q16-relu-rows long maru_q16_relu_rows (long long long long long))
+(define-C-function c-maru-q16-relu-bwd-rows long maru_q16_relu_bwd_rows (long long long long long long long))
+(define-C-function c-maru-q16-add-rows long maru_q16_add_rows (long long long long long long long))
+(define-C-function c-maru-q16-sum-rows long maru_q16_sum_rows (long long long long long long))
+
+(define-vm-function (mb-q16-matvec ()) ((out <memory-block>) (ooff <long>)
+                                       (w <memory-block>) (woff <long>)
+                                       (x <memory-block>) (xoff <long>)
+                                       (rows <long>) (cols <long>)
+                                       (bias <memory-block>) (boff <long>))
+  (box <long> (c-maru-q16-matvec (<memory-block>-elements out) ooff
+                                (<memory-block>-elements w) woff
+                                (<memory-block>-elements x) xoff
+                                rows cols
+                                (<memory-block>-elements bias) boff)))
+(define-vm-function (mb-q16-linear-bwd ()) ((w <memory-block>) (woff <long>)
+                                           (x <memory-block>) (xoff <long>)
+                                           (dout <memory-block>) (doff <long>)
+                                           (rows <long>) (cols <long>)
+                                           (dw <memory-block>) (dwoff <long>)
+                                           (dx <memory-block>) (dxoff <long>))
+  (box <long> (c-maru-q16-linear-bwd (<memory-block>-elements w) woff
+                                    (<memory-block>-elements x) xoff
+                                    (<memory-block>-elements dout) doff
+                                    rows cols
+                                    (<memory-block>-elements dw) dwoff
+                                    (<memory-block>-elements dx) dxoff)))
+(define-vm-function (mb-q16-topk ()) ((scores <memory-block>) (soff <long>)
+                                     (n <long>) (k <long>)
+                                     (out <memory-block>) (ooff <long>))
+  (box <long> (c-maru-q16-topk (<memory-block>-elements scores) soff n k
+                              (<memory-block>-elements out) ooff)))
+(define-vm-function (mb-q16-softmax ()) ((out <memory-block>) (ooff <long>)
+                                        (scores <memory-block>) (soff <long>) (n <long>))
+  (box <long> (c-maru-q16-softmax (<memory-block>-elements out) ooff
+                                 (<memory-block>-elements scores) soff n)))
+(define-vm-function (mb-q16-layernorm ()) ((out <memory-block>) (ooff <long>)
+                                          (x <memory-block>) (xoff <long>)
+                                          (gamma <memory-block>) (goff <long>)
+                                          (beta <memory-block>) (boff <long>) (n <long>))
+  (box <long> (c-maru-q16-layernorm (<memory-block>-elements out) ooff
+                                   (<memory-block>-elements x) xoff
+                                   (<memory-block>-elements gamma) goff
+                                   (<memory-block>-elements beta) boff n)))
+(define-vm-function (mb-q16-adam-step! ()) ((w <memory-block>) (woff <long>)
+                                           (m <memory-block>) (moff <long>)
+                                           (v <memory-block>) (voff <long>)
+                                           (g <memory-block>) (goff <long>)
+                                           (n <long>) (lr <long>)
+                                           (bc1 <long>) (bc2 <long>))
+  (box <long> (c-maru-q16-adam-step (<memory-block>-elements w) woff
+                                    (<memory-block>-elements m) moff
+                                    (<memory-block>-elements v) voff
+                                    (<memory-block>-elements g) goff
+                                    n lr bc1 bc2)))
+(define-vm-function (mb-q16-sign-step! ()) ((w <memory-block>) (woff <long>)
+                                           (g <memory-block>) (goff <long>)
+                                           (n <long>) (lr <long>) (threshold <long>))
+  (box <long> (c-maru-q16-sign-step (<memory-block>-elements w) woff
+                                    (<memory-block>-elements g) goff n lr threshold)))
+;;; maru v0.0004: attention fwd/bwd and LayerNorm backward kernels.
+(define-vm-function (mb-q16-ln-bwd ()) ((x <memory-block>) (xoff <long>) (n <long>)
+  (gamma <memory-block>) (goff <long>) (dout <memory-block>) (doff <long>)
+  (dgamma <memory-block>) (dgoff <long>) (dbeta <memory-block>) (boff <long>)
+  (dx <memory-block>) (dxoff <long>))
+  (box <long> (c-maru-q16-ln-bwd (<memory-block>-elements x) xoff n
+                                 (<memory-block>-elements gamma) goff
+                                 (<memory-block>-elements dout) doff
+                                 (<memory-block>-elements dgamma) dgoff
+                                 (<memory-block>-elements dbeta) boff
+                                 (<memory-block>-elements dx) dxoff)))
+(define-vm-function (mb-q16-attn-fwd ()) ((q <memory-block>) (qoff <long>)
+  (k <memory-block>) (koff <long>) (v <memory-block>) (voff <long>)
+  (seq <long>) (D <long>) (DH <long>) (head-off <long>) (causal <long>) (inv <long>)
+  (probs <memory-block>) (poff <long>) (out <memory-block>) (ooff <long>))
+  (box <long> (c-maru-q16-attn-fwd (<memory-block>-elements q) qoff
+                                   (<memory-block>-elements k) koff
+                                   (<memory-block>-elements v) voff
+                                   seq D DH head-off causal inv
+                                   (<memory-block>-elements probs) poff
+                                   (<memory-block>-elements out) ooff)))
+(define-vm-function (mb-q16-attn-bwd ()) ((q <memory-block>) (qoff <long>)
+  (k <memory-block>) (koff <long>) (v <memory-block>) (voff <long>)
+  (probs <memory-block>) (poff <long>) (do <memory-block>) (doff <long>)
+  (dq <memory-block>) (dqoff <long>) (dk <memory-block>) (dkoff <long>)
+  (dv <memory-block>) (dvoff <long>) (seq <long>) (D <long>) (DH <long>)
+  (head-off <long>) (causal <long>) (inv <long>))
+  (box <long> (c-maru-q16-attn-bwd (<memory-block>-elements q) qoff
+                                   (<memory-block>-elements k) koff
+                                   (<memory-block>-elements v) voff
+                                   (<memory-block>-elements probs) poff
+                                   (<memory-block>-elements do) doff
+                                   (<memory-block>-elements dq) dqoff
+                                   (<memory-block>-elements dk) dkoff
+                                   (<memory-block>-elements dv) dvoff
+                                   seq D DH head-off causal inv)))
+
+
+;;; maru v0.0004: batch row kernels.
+(define-vm-function (mb-q16-matvec-rows ()) ((out <memory-block>) (ooff <long>)
+  (w <memory-block>) (woff <long>) (x <memory-block>) (xoff <long>)
+  (rows <long>) (cols <long>) (seq <long>) (bias <memory-block>) (boff <long>))
+  (box <long> (c-maru-q16-matvec-rows (<memory-block>-elements out) ooff
+                                     (<memory-block>-elements w) woff
+                                     (<memory-block>-elements x) xoff
+                                     rows cols seq
+                                     (<memory-block>-elements bias) boff)))
+(define-vm-function (mb-q16-linear-bwd-rows ()) ((w <memory-block>) (woff <long>)
+  (x <memory-block>) (xoff <long>) (dout <memory-block>) (doff <long>)
+  (rows <long>) (cols <long>) (seq <long>)
+  (dw <memory-block>) (dwoff <long>) (dx <memory-block>) (dxoff <long>))
+  (box <long> (c-maru-q16-linear-bwd-rows (<memory-block>-elements w) woff
+                                         (<memory-block>-elements x) xoff
+                                         (<memory-block>-elements dout) doff
+                                         rows cols seq
+                                         (<memory-block>-elements dw) dwoff
+                                         (<memory-block>-elements dx) dxoff)))
+(define-vm-function (mb-q16-layernorm-rows ()) ((out <memory-block>) (ooff <long>)
+  (x <memory-block>) (xoff <long>) (gamma <memory-block>) (goff <long>)
+  (beta <memory-block>) (boff <long>) (seq <long>) (n <long>))
+  (box <long> (c-maru-q16-layernorm-rows (<memory-block>-elements out) ooff
+                                        (<memory-block>-elements x) xoff
+                                        (<memory-block>-elements gamma) goff
+                                        (<memory-block>-elements beta) boff seq n)))
+(define-vm-function (mb-q16-ln-bwd-rows ()) ((x <memory-block>) (xoff <long>) (n <long>)
+  (gamma <memory-block>) (goff <long>) (dout <memory-block>) (doff <long>)
+  (dgamma <memory-block>) (dgoff <long>) (dbeta <memory-block>) (boff <long>)
+  (dx <memory-block>) (dxoff <long>) (seq <long>))
+  (box <long> (c-maru-q16-ln-bwd-rows (<memory-block>-elements x) xoff n
+                                     (<memory-block>-elements gamma) goff
+                                     (<memory-block>-elements dout) doff
+                                     (<memory-block>-elements dgamma) dgoff
+                                     (<memory-block>-elements dbeta) boff
+                                     (<memory-block>-elements dx) dxoff seq)))
+(define-vm-function (mb-q16-relu-rows ()) ((out <memory-block>) (ooff <long>)
+  (in <memory-block>) (ioff <long>) (n <long>))
+  (box <long> (c-maru-q16-relu-rows (<memory-block>-elements out) ooff
+                                   (<memory-block>-elements in) ioff n)))
+(define-vm-function (mb-q16-relu-bwd-rows ()) ((out <memory-block>) (ooff <long>)
+  (pre <memory-block>) (poff <long>) (din <memory-block>) (dioff <long>) (n <long>))
+  (box <long> (c-maru-q16-relu-bwd-rows (<memory-block>-elements out) ooff
+                                       (<memory-block>-elements pre) poff
+                                       (<memory-block>-elements din) dioff n)))
+(define-vm-function (mb-q16-add-rows ()) ((out <memory-block>) (ooff <long>)
+  (a <memory-block>) (aoff <long>) (b <memory-block>) (boff <long>) (n <long>))
+  (box <long> (c-maru-q16-add-rows (<memory-block>-elements out) ooff
+                                  (<memory-block>-elements a) aoff
+                                  (<memory-block>-elements b) boff n)))
+(define-vm-function (mb-q16-sum-rows ()) ((out <memory-block>) (ooff <long>)
+  (in <memory-block>) (ioff <long>) (seq <long>) (n <long>))
+  (box <long> (c-maru-q16-sum-rows (<memory-block>-elements out) ooff
+                                  (<memory-block>-elements in) ioff seq n)))
+(define-vm-function (mb-q16-adam-step-hi! ()) ((w <memory-block>) (woff <long>)
+                                             (m <memory-block>) (moff <long>)
+                                             (v <memory-block>) (voff <long>)
+                                             (g <memory-block>) (goff <long>)
+                                             (sc <memory-block>) (scoff <long>)
+                                             (n <long>) (lr <long>)
+                                             (bc1 <long>) (bc2 <long>) (gmax <long>) (wd <long>))
+  (box <long> (c-maru-q16-adam-step-hi (<memory-block>-elements w) woff
+                                      (<memory-block>-elements m) moff
+                                      (<memory-block>-elements v) voff
+                                      (<memory-block>-elements g) goff
+                                      (<memory-block>-elements sc) scoff
+                                      n lr bc1 bc2 gmax wd)))

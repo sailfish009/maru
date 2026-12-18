@@ -1,0 +1,149 @@
+
+error: (match-case: duplicate pattern clause)
+[34m  0[0m: expand
+	expr: (define-function pdup (x) (match-case x ((1) -> 1) ((1) -> 2) (_ -> 3)))
+	env: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>
+[34m  1[0m: expand
+	expr: (define pdup (lambda (x) (match-case x ((1) -> 1) ((1) -> 2) (_ -> 3))))
+	env: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>
+[34m  2[0m: expand
+	expr: (lambda (x) (match-case x ((1) -> 1) ((1) -> 2) (_ -> 3)))
+	env: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>
+[34m  3[0m: expand
+	expr: (match-case x ((1) -> 1) ((1) -> 2) (_ -> 3))
+	env: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>
+[34m  4[0m: apply
+	callee:	[32mExpr<match-case (*env*.2+0 value.2+1 . clauses.2+2)>[0m
+	arg 0:	Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>
+	arg 1:	x
+	arg 2:	((1) -> 1)
+	arg 3:	((1) -> 2)
+	arg 4:	(_ -> 3)
+[34m  5[0m: cons.0+213
+	callee:	[32m.cons[0m
+	arg 0:	(Fixed<.quote> let)
+	arg 1:	(cons.0+213 (cons.0+213 (cons.0+213 (Fixed<.quote> __v__) (cons.0+213 value.2+1 (Fixed<.quote> ()))) (Fixed<.quote> ())) (cons.0+213 (pat-expand-clauses.0+397 (Fixed<.quote> __v__) clauses.2+2 (Fixed<.quote> (quote (no-match)))) (Fixed<.quote> ())))
+[34m  6[0m: cons.0+213
+	callee:	[32m.cons[0m
+	arg 0:	(cons.0+213 (cons.0+213 (Fixed<.quote> __v__) (cons.0+213 value.2+1 (Fixed<.quote> ()))) (Fixed<.quote> ()))
+	arg 1:	(cons.0+213 (pat-expand-clauses.0+397 (Fixed<.quote> __v__) clauses.2+2 (Fixed<.quote> (quote (no-match)))) (Fixed<.quote> ()))
+[34m  7[0m: cons.0+213
+	callee:	[32m.cons[0m
+	arg 0:	(pat-expand-clauses.0+397 (Fixed<.quote> __v__) clauses.2+2 (Fixed<.quote> (quote (no-match))))
+	arg 1:	(Fixed<.quote> ())
+[34m  8[0m: pat-expand-clauses.0+397
+	callee:	[32mExpr<pat-expand-clauses (value-expr.2+0 clauses.2+1 fallback.2+2)>[0m
+	arg 0:	__v__
+	arg 1:	(((1) -> 1) ((1) -> 2) (_ -> 3))
+	arg 2:	(quote (no-match))
+[34m  9[0m: apply
+	callee:	[32mExpr<pat-expand-clauses (value-expr.2+0 clauses.2+1 fallback.2+2)>[0m
+	arg 0:	__v__
+	arg 1:	(((1) -> 1) ((1) -> 2) (_ -> 3))
+	arg 2:	(quote (no-match))
+[34m 10[0m: pat-clause-check.0+396
+	callee:	[32mExpr<pat-clause-check (clauses.2+0)>[0m
+	arg 0:	(((1) -> 1) ((1) -> 2) (_ -> 3))
+[34m 11[0m: apply
+	callee:	[32mExpr<pat-clause-check (clauses.2+0)>[0m
+	arg 0:	(((1) -> 1) ((1) -> 2) (_ -> 3))
+[34m 12[0m: Fixed<.let>
+	callee:	[32mFixed<.let>[0m
+	arg 0:	Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>
+	arg 1:	((cur.2+1 clauses.2+0) (seen.2+2 ()) (wild.2+3 ()))
+	arg 2:	(Fixed<.while> (pair?.0+38 cur.2+1) (Fixed<.let> Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>> ((parsed.2+4 (pat-parse-clause.0+394 (car.0+206 cur.2+1)))) (Fixed<.let> Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>> ((pat.2+5 (car.0+206 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>> ((guard.2+6 (cadr.0+74 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>> ((pure.2+7 (equal.0+22 guard.2+6 true.0+3))) (Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern)) (Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause)) (Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3)) (Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2))))))) (Fixed<.set> cur.2+1 (cdr.0+205 cur.2+1)))
+[34m 13[0m: apply
+	callee:	[32m.let[0m
+	arg 0:	Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>
+	arg 1:	((cur.2+1 clauses.2+0) (seen.2+2 ()) (wild.2+3 ()))
+	arg 2:	(Fixed<.while> (pair?.0+38 cur.2+1) (Fixed<.let> Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>> ((parsed.2+4 (pat-parse-clause.0+394 (car.0+206 cur.2+1)))) (Fixed<.let> Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>> ((pat.2+5 (car.0+206 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>> ((guard.2+6 (cadr.0+74 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>> ((pure.2+7 (equal.0+22 guard.2+6 true.0+3))) (Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern)) (Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause)) (Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3)) (Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2))))))) (Fixed<.set> cur.2+1 (cdr.0+205 cur.2+1)))
+[34m 14[0m: Fixed<.while>
+	callee:	[32mFixed<.while>[0m
+	arg 0:	(pair?.0+38 cur.2+1)
+	arg 1:	(Fixed<.let> Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>> ((parsed.2+4 (pat-parse-clause.0+394 (car.0+206 cur.2+1)))) (Fixed<.let> Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>> ((pat.2+5 (car.0+206 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>> ((guard.2+6 (cadr.0+74 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>> ((pure.2+7 (equal.0+22 guard.2+6 true.0+3))) (Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern)) (Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause)) (Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3)) (Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2)))))))
+	arg 2:	(Fixed<.set> cur.2+1 (cdr.0+205 cur.2+1))
+[34m 15[0m: apply
+	callee:	[32m.while[0m
+	arg 0:	(pair?.0+38 cur.2+1)
+	arg 1:	(Fixed<.let> Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>> ((parsed.2+4 (pat-parse-clause.0+394 (car.0+206 cur.2+1)))) (Fixed<.let> Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>> ((pat.2+5 (car.0+206 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>> ((guard.2+6 (cadr.0+74 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>> ((pure.2+7 (equal.0+22 guard.2+6 true.0+3))) (Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern)) (Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause)) (Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3)) (Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2)))))))
+	arg 2:	(Fixed<.set> cur.2+1 (cdr.0+205 cur.2+1))
+[34m 16[0m: Fixed<.let>
+	callee:	[32mFixed<.let>[0m
+	arg 0:	Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>
+	arg 1:	((parsed.2+4 (pat-parse-clause.0+394 (car.0+206 cur.2+1))))
+	arg 2:	(Fixed<.let> Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>> ((pat.2+5 (car.0+206 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>> ((guard.2+6 (cadr.0+74 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>> ((pure.2+7 (equal.0+22 guard.2+6 true.0+3))) (Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern)) (Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause)) (Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3)) (Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2))))))
+[34m 17[0m: apply
+	callee:	[32m.let[0m
+	arg 0:	Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>
+	arg 1:	((parsed.2+4 (pat-parse-clause.0+394 (car.0+206 cur.2+1))))
+	arg 2:	(Fixed<.let> Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>> ((pat.2+5 (car.0+206 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>> ((guard.2+6 (cadr.0+74 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>> ((pure.2+7 (equal.0+22 guard.2+6 true.0+3))) (Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern)) (Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause)) (Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3)) (Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2))))))
+[34m 18[0m: Fixed<.let>
+	callee:	[32mFixed<.let>[0m
+	arg 0:	Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>
+	arg 1:	((pat.2+5 (car.0+206 parsed.2+4)))
+	arg 2:	(Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>> ((guard.2+6 (cadr.0+74 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>> ((pure.2+7 (equal.0+22 guard.2+6 true.0+3))) (Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern)) (Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause)) (Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3)) (Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2)))))
+[34m 19[0m: apply
+	callee:	[32m.let[0m
+	arg 0:	Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>
+	arg 1:	((pat.2+5 (car.0+206 parsed.2+4)))
+	arg 2:	(Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>> ((guard.2+6 (cadr.0+74 parsed.2+4))) (Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>> ((pure.2+7 (equal.0+22 guard.2+6 true.0+3))) (Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern)) (Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause)) (Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3)) (Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2)))))
+[34m 20[0m: Fixed<.let>
+	callee:	[32mFixed<.let>[0m
+	arg 0:	Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>
+	arg 1:	((guard.2+6 (cadr.0+74 parsed.2+4)))
+	arg 2:	(Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>> ((pure.2+7 (equal.0+22 guard.2+6 true.0+3))) (Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern)) (Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause)) (Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3)) (Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2))))
+[34m 21[0m: apply
+	callee:	[32m.let[0m
+	arg 0:	Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>
+	arg 1:	((guard.2+6 (cadr.0+74 parsed.2+4)))
+	arg 2:	(Fixed<.let> Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>> ((pure.2+7 (equal.0+22 guard.2+6 true.0+3))) (Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern)) (Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause)) (Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3)) (Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2))))
+[34m 22[0m: Fixed<.let>
+	callee:	[32mFixed<.let>[0m
+	arg 0:	Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>>
+	arg 1:	((pure.2+7 (equal.0+22 guard.2+6 true.0+3)))
+	arg 2:	(Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern))
+	arg 3:	(Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause))
+	arg 4:	(Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3))
+	arg 5:	(Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2)))
+[34m 23[0m: apply
+	callee:	[32m.let[0m
+	arg 0:	Env< Lv2,Off8,#1,parent: Env< Lv2,Off8,#1,parent: Env< Lv2,Off7,#1,parent: Env< Lv2,Off6,#1,parent: Env< Lv2,Off5,#3,parent: Env< Lv2,Off4,#1,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off604,#604,parent: Env<maru Lv0,Off228,#228>>>>>>>>>
+	arg 1:	((pure.2+7 (equal.0+22 guard.2+6 true.0+3)))
+	arg 2:	(Fixed<.if> wild.2+3 (error.0+2 match-case: unreachable clause after _ pattern))
+	arg 3:	(Fixed<.if> (Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2)) (error.0+2 match-case: duplicate pattern clause))
+	arg 4:	(Fixed<.if> (Fixed<.and> pure.2+7 (equal.0+22 pat.2+5 (Fixed<.quote> _))) (Fixed<.set> wild.2+3 true.0+3))
+	arg 5:	(Fixed<.if> pure.2+7 (Fixed<.set> seen.2+2 (cons.0+213 pat.2+5 seen.2+2)))
+[34m 24[0m: Fixed<.if>
+	callee:	[32mFixed<.if>[0m
+	arg 0:	(Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2))
+	arg 1:	(error.0+2 match-case: duplicate pattern clause)
+[34m 25[0m: apply
+	callee:	[32m.if[0m
+	arg 0:	(Fixed<.and> pure.2+7 (pat-mem?.0+395 pat.2+5 seen.2+2))
+	arg 1:	(error.0+2 match-case: duplicate pattern clause)
+[34m 26[0m: error.0+2
+	callee:	[32mExpr<? args.2+0>[0m
+	arg 0:	match-case: duplicate pattern clause
+[34m 27[0m: apply
+	callee:	[32mExpr<? args.2+0>[0m
+	arg 0:	match-case: duplicate pattern clause
+[34m 28[0m: Fixed<.if>
+	callee:	[32mFixed<.if>[0m
+	arg 0:	error-hook.0+3
+	arg 1:	(error-hook.0+3 args.2+0)
+	arg 2:	(error-abort.0+10 args.2+0)
+[34m 29[0m: apply
+	callee:	[32m.if[0m
+	arg 0:	error-hook.0+3
+	arg 1:	(error-hook.0+3 args.2+0)
+	arg 2:	(error-abort.0+10 args.2+0)
+[34m 30[0m: error-abort.0+10
+	callee:	[32mExpr<error-abort args.2+0>[0m
+	arg 0:	(match-case: duplicate pattern clause)
+[34m 31[0m: apply
+	callee:	[32mExpr<error-abort args.2+0>[0m
+	arg 0:	(match-case: duplicate pattern clause)
+[34m 32[0m: abort.0+216
+	callee:	[32m.abort[0m
+[34m 33[0m: apply
+	callee:	[32m.abort[0m

@@ -1,0 +1,13 @@
+@@TRAIL-INIT (5 0)@@
+@@TRAIL-SAFE ()@@
+@@TRAIL-AFTER (5 8 0)@@
+@@TRAIL-COMMIT (7 1)@@
+@@TRAIL-CLEAR 0@@
+@@CHOICE-TAKE (10 11 12 13)@@
+@@CHOICE-LAZY (4)@@
+@@CHOICE-MAP (2 4 6 8 10)@@
+@@CHOICE-FILTER (2 4 6 8)@@
+@@CHOICE-BIND (11 21 12 22)@@
+@@TOP-K (((100 . 7) (9 . 9) (8 . 8)) 9)@@
+@@BEST-FIRST ((20) 10)@@
+@@BEST-LIMIT (() 3)@@

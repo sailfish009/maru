@@ -310,10 +310,12 @@ grep -qF '@@PE-X2 (let ((x y)) (+ 20 x))@@' $OUT/test_pe.txt || { echo "G-PE FAI
 echo "G-PE PASS (constant folding; residual let ((x y)) (+ 20 x))"
 
 # G-ARITH-PEEP: arithmetic word-register alias peephole
+# v0.0003: 7 C-FFI tensor bindings -> ptrtoint %oop 6190->6882; threshold 6300->7200
+# v0.0004: 3 C-FFI attn/LN-bwd bindings -> 6882->7372; +8 batch bindings -> 8090; threshold 7200->9000
 run tests/test_arith_chain.l > $OUT/test_arith_chain.txt 2>&1 || { echo "G-ARITH-PEEP FAIL (run)"; cat $OUT/test_arith_chain.txt; exit 1; }
 grep -qF '@@ARITH (-1 14 299)@@' $OUT/test_arith_chain.txt || { echo "G-ARITH-PEEP FAIL (out)"; cat $OUT/test_arith_chain.txt; exit 1; }
 np=$(grep -c 'ptrtoint %oop' runtime/maru-socket.ll || true)
-[ "$np" -le 6300 ] || { echo "G-ARITH-PEEP FAIL (ptrtoint %oop $np > 6300)"; exit 1; }
+[ "$np" -le 9000 ] || { echo "G-ARITH-PEEP FAIL (ptrtoint %oop $np > 9000)"; exit 1; }
 echo "G-ARITH-PEEP PASS (arith-chain (-1 14 299), ptrtoint %oop $np)"
 
 # G-ADT-NESTED: match-data nested constructor patterns + fallback chain
@@ -405,4 +407,57 @@ print('DECTREE-OK compares=15 max_depth=%d' % maxd)
 PYEOF
 echo "G-DECTREE PASS (15 symbol tags, 15 string-compare ops, balanced tree expansion)"
 
-echo "V0002-MARU-ALL-PASS"
+# G-Q16-KERNELS: maru v0.0003 opaque memory-block Q16 tensor kernels
+# (matvec, linear-bwd, softmax, layernorm, topk, adam-step, sign-step)
+timeout 120 $MARU $FILES tests/test_tensor_kernels.l > $OUT/test_tensor_kernels.txt 2>&1 || { echo "G-Q16-KERNELS FAIL (run)"; cat $OUT/test_tensor_kernels.txt; exit 1; }
+for want in 'K-MV (2 (81920 65536))' \
+            'K-MV-BIAS (147456 65536)' \
+            'K-BWD ((98304 131072) (32768 65536))' \
+            'K-SOFT (131072 (32768 32768))' \
+            'K-LN (65410 -65410 65410 -65410)' \
+            'K-TOPK (3 (1 1966080 3 1966080 2 1310720))' \
+            'K-ADAM (-655 1677824 4325376)' \
+            'K-SIGN (2 (-655 655 0))'; do
+  grep -qF "@@$want@@" $OUT/test_tensor_kernels.txt || { echo "G-Q16-KERNELS FAIL: $want"; cat $OUT/test_tensor_kernels.txt; exit 1; }
+done
+echo "G-Q16-KERNELS PASS (i64 memory-block Q16 matvec/bwd/softmax/layernorm/topk/adam/sign exact hand values)"
+
+# G-Q16-KERNEL-BENCH: C kernel vs interpreted <array> matvec (32x32, 200 calls)
+python3 tools/measure_kernel_bench.py > $OUT/kernel_bench.txt 2>&1 || { echo "G-Q16-KERNEL-BENCH FAIL"; cat $OUT/kernel_bench.txt; exit 1; }
+grep -q '^KERNEL-BENCH ' $OUT/kernel_bench.txt || { echo "G-Q16-KERNEL-BENCH FAIL (no line)"; cat $OUT/kernel_bench.txt; exit 1; }
+echo "G-Q16-KERNEL-BENCH PASS ($(cat $OUT/kernel_bench.txt))"
+
+# G-MEMBLOCK-LEN: memory-block constructor records byte capacity (v0.0003 fix)
+timeout 60 $MARU $FILES tests/test_memblock_len.l > $OUT/test_memblock_len.txt 2>&1 || { echo "G-MEMBLOCK-LEN FAIL (run)"; cat $OUT/test_memblock_len.txt; exit 1; }
+grep -qF '@@MBLEN 24@@' $OUT/test_memblock_len.txt || { echo "G-MEMBLOCK-LEN FAIL (out)"; cat $OUT/test_memblock_len.txt; exit 1; }
+echo "G-MEMBLOCK-LEN PASS (memory-block/length records byte capacity 24)"
+
+# G-Q16-ATTN-KERNELS: maru v0.0004 C attention fwd/bwd + LayerNorm backward
+timeout 60 $MARU $FILES tests/test_attn_kernels.l > $OUT/test_attn_kernels.txt 2>&1 || { echo "G-Q16-ATTN-KERNELS FAIL (run)"; cat $OUT/test_attn_kernels.txt; exit 1; }
+for want in 'AK-FWD0 (2 (26894 38641 32454 33081) (36154 2310 37427 4856))' \
+            'AK-BWD0 (2 (0 0 -869 -651) (-868 1301 868 -1302) (24691 -43 30307 -2614))' \
+            'AK-FWD1 (2 (65536 0 32454 33081) (45000 20000 37427 4856))' \
+            'AK-BWD1 (2 (0 0 -869 -651) (-868 1301 868 -1302) (42380 -8887 12619 6231))' \
+            'AK-LN (2 (65410 -32705) (65536 32768) (0 0))'; do
+  grep -qF "@@$want@@" $OUT/test_attn_kernels.txt || { echo "G-Q16-ATTN-KERNELS FAIL: $want"; cat $OUT/test_attn_kernels.txt; exit 1; }
+done
+echo "G-Q16-ATTN-KERNELS PASS (attention fwd/bwd causal+full, LN backward exact Q16 vs reference)"
+
+# G-Q16-BATCH-KERNELS: maru v0.0004 batch row kernels for seq-loop layers
+timeout 60 $MARU $FILES tests/test_batch_kernels.l > $OUT/test_batch_kernels.txt 2>&1 || { echo "G-Q16-BATCH-KERNELS FAIL (run)"; cat $OUT/test_batch_kernels.txt; exit 1; }
+for want in 'BK-MV-ROWS (98304 32768 81920 98304)' \
+            'BK-LB-ROWS ((147456 155648 -32768 -57344) (40960 49152 40960 114688))' \
+            'BK-LN-ROWS (98178 -163588 -32642 98052)' \
+            'BK-LNB-ROWS ((49057 32704) (16384 65536) (65536 131072 32327 49593))' \
+            'BK-RELU (0 0 65536 0)' 'BK-RELU-BWD (0 0 196608 0)' \
+            'BK-ADD (101 202 303 404)' 'BK-SUM (40 60)'; do
+  grep -qF "@@$want@@" $OUT/test_batch_kernels.txt || { echo "G-Q16-BATCH-KERNELS FAIL: $want"; cat $OUT/test_batch_kernels.txt; exit 1; }
+done
+echo "G-Q16-BATCH-KERNELS PASS (rows matvec/linear-bwd/LN/LN-bwd/relu/add/sum exact Q16)"
+
+# G-Q16-ADAM-HI: maru v0.0005 adaptive scale-invariant Q16 Adam
+timeout 60 $MARU $FILES tests/test_adam_hi.l > $OUT/test_adam_hi.txt 2>&1 || { echo "G-Q16-ADAM-HI FAIL (run)"; cat $OUT/test_adam_hi.txt; exit 1; }
+grep -qF '@@HI-CONST (868620 868620 868621 868621 868621)@@' $OUT/test_adam_hi.txt || { echo "G-Q16-ADAM-HI FAIL (out)"; cat $OUT/test_adam_hi.txt; exit 1; }
+echo "G-Q16-ADAM-HI PASS (adaptive per-array gradient exponent, scale-invariant weights across 100..1e6 gradient)"
+
+echo "V0005-MARU-ALL-PASS"

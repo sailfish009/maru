@@ -1,0 +1,18 @@
+@@ARC-LAMBDA1 3@@
+@@ARC-LAMBDA2 7@@
+@@ARC-MAP (10 20 30)@@
+@@ARC-KEEP (2 3)@@
+@@ARC-REM (1)@@
+@@ARC-SOME 2@@
+@@ARC-ALL true@@
+@@ARC-DEDUP (1 2 3)@@
+@@ARC-COMPOSE 12@@
+@@ARC-COMPLEMENT (1)@@
+@@ARC-FN 42@@
+@@ARC-DEF 1@@
+@@ARC-DEF-SQ 49@@
+@@ARC-MAC 2@@
+@@ARC-WITH 5@@
+@@ARC-AIF 30@@
+@@ARC-AWHEN 6@@
+@@ARC-MAPPEND (1 1 2 2)@@

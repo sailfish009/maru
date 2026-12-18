@@ -1,0 +1,81 @@
+
+error: (module: export is not defined in module  badm :  missing)
+[34m  0[0m: expand
+	expr: (module badm (missing) (define-function present (x) x))
+	env: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off603,#603,parent: Env<maru Lv0,Off228,#228>>>
+[34m  1[0m: apply
+	callee:	[32mExpr<module (*env*.2+0 name.2+1 exports.2+2 . body.2+3)>[0m
+	arg 0:	Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off603,#603,parent: Env<maru Lv0,Off228,#228>>>
+	arg 1:	badm
+	arg 2:	(missing)
+	arg 3:	(define-function present (x) x)
+[34m  2[0m: Fixed<.let>
+	callee:	[32mFixed<.let>[0m
+	arg 0:	Env< Lv2,Off9,#3,parent: Env< Lv2,Off7,#4,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off603,#603,parent: Env<maru Lv0,Off228,#228>>>>>
+	arg 1:	((names.2+4 (mod-defined-names.0+38 body.2+3)) (cur.2+5 exports.2+2) (aliases.2+6 ()))
+	arg 2:	(Fixed<.if> (not.0+58 (pair?.0+38 exports.2+2)) (Fixed<.if> exports.2+2 (error.0+2 module: exports must be a list  exports.2+2)))
+	arg 3:	(Fixed<.while> (pair?.0+38 cur.2+5) (Fixed<.if> (not.0+58 (symbol?.0+39 (car.0+206 cur.2+5))) (error.0+2 module: export must be a symbol  (car.0+206 cur.2+5))) (Fixed<.if> (not.0+58 (mod-member?.0+33 (car.0+206 cur.2+5) names.2+4)) (error.0+2 module: export is not defined in module  name.2+1 :  (car.0+206 cur.2+5))) (Fixed<.set> aliases.2+6 (cons.0+213 (list.0+11 (Fixed<.quote> define) (car.0+206 cur.2+5) (mod-pref.0+36 name.2+1 (car.0+206 cur.2+5))) aliases.2+6)) (Fixed<.set> cur.2+5 (cdr.0+205 cur.2+5)))
+	arg 4:	(Fixed<.if> cur.2+5 (error.0+2 module: exports must be a proper list  exports.2+2))
+	arg 5:	(Fixed<.let> Env< Lv2,Off9,#2,parent: Env< Lv2,Off9,#3,parent: Env< Lv2,Off7,#4,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off603,#603,parent: Env<maru Lv0,Off228,#228>>>>>> ((all.2+7 (mod-transform-all.0+42 body.2+3 name.2+1 names.2+4)) (als.2+8 (mod-rev.0+34 aliases.2+6 ()))) (Fixed<.if> (pair?.0+38 als.2+8) (cons.0+213 (Fixed<.quote> let) (cons.0+213 () (mod-join.0+43 all.2+7 als.2+8))) (cons.0+213 (Fixed<.quote> let) (cons.0+213 () all.2+7))))
+[34m  3[0m: apply
+	callee:	[32m.let[0m
+	arg 0:	Env< Lv2,Off9,#3,parent: Env< Lv2,Off7,#4,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off603,#603,parent: Env<maru Lv0,Off228,#228>>>>>
+	arg 1:	((names.2+4 (mod-defined-names.0+38 body.2+3)) (cur.2+5 exports.2+2) (aliases.2+6 ()))
+	arg 2:	(Fixed<.if> (not.0+58 (pair?.0+38 exports.2+2)) (Fixed<.if> exports.2+2 (error.0+2 module: exports must be a list  exports.2+2)))
+	arg 3:	(Fixed<.while> (pair?.0+38 cur.2+5) (Fixed<.if> (not.0+58 (symbol?.0+39 (car.0+206 cur.2+5))) (error.0+2 module: export must be a symbol  (car.0+206 cur.2+5))) (Fixed<.if> (not.0+58 (mod-member?.0+33 (car.0+206 cur.2+5) names.2+4)) (error.0+2 module: export is not defined in module  name.2+1 :  (car.0+206 cur.2+5))) (Fixed<.set> aliases.2+6 (cons.0+213 (list.0+11 (Fixed<.quote> define) (car.0+206 cur.2+5) (mod-pref.0+36 name.2+1 (car.0+206 cur.2+5))) aliases.2+6)) (Fixed<.set> cur.2+5 (cdr.0+205 cur.2+5)))
+	arg 4:	(Fixed<.if> cur.2+5 (error.0+2 module: exports must be a proper list  exports.2+2))
+	arg 5:	(Fixed<.let> Env< Lv2,Off9,#2,parent: Env< Lv2,Off9,#3,parent: Env< Lv2,Off7,#4,parent: Env< Lv1,Off0,#0,parent: Env<maru-user Lv0,Off603,#603,parent: Env<maru Lv0,Off228,#228>>>>>> ((all.2+7 (mod-transform-all.0+42 body.2+3 name.2+1 names.2+4)) (als.2+8 (mod-rev.0+34 aliases.2+6 ()))) (Fixed<.if> (pair?.0+38 als.2+8) (cons.0+213 (Fixed<.quote> let) (cons.0+213 () (mod-join.0+43 all.2+7 als.2+8))) (cons.0+213 (Fixed<.quote> let) (cons.0+213 () all.2+7))))
+[34m  4[0m: Fixed<.while>
+	callee:	[32mFixed<.while>[0m
+	arg 0:	(pair?.0+38 cur.2+5)
+	arg 1:	(Fixed<.if> (not.0+58 (symbol?.0+39 (car.0+206 cur.2+5))) (error.0+2 module: export must be a symbol  (car.0+206 cur.2+5)))
+	arg 2:	(Fixed<.if> (not.0+58 (mod-member?.0+33 (car.0+206 cur.2+5) names.2+4)) (error.0+2 module: export is not defined in module  name.2+1 :  (car.0+206 cur.2+5)))
+	arg 3:	(Fixed<.set> aliases.2+6 (cons.0+213 (list.0+11 (Fixed<.quote> define) (car.0+206 cur.2+5) (mod-pref.0+36 name.2+1 (car.0+206 cur.2+5))) aliases.2+6))
+	arg 4:	(Fixed<.set> cur.2+5 (cdr.0+205 cur.2+5))
+[34m  5[0m: apply
+	callee:	[32m.while[0m
+	arg 0:	(pair?.0+38 cur.2+5)
+	arg 1:	(Fixed<.if> (not.0+58 (symbol?.0+39 (car.0+206 cur.2+5))) (error.0+2 module: export must be a symbol  (car.0+206 cur.2+5)))
+	arg 2:	(Fixed<.if> (not.0+58 (mod-member?.0+33 (car.0+206 cur.2+5) names.2+4)) (error.0+2 module: export is not defined in module  name.2+1 :  (car.0+206 cur.2+5)))
+	arg 3:	(Fixed<.set> aliases.2+6 (cons.0+213 (list.0+11 (Fixed<.quote> define) (car.0+206 cur.2+5) (mod-pref.0+36 name.2+1 (car.0+206 cur.2+5))) aliases.2+6))
+	arg 4:	(Fixed<.set> cur.2+5 (cdr.0+205 cur.2+5))
+[34m  6[0m: Fixed<.if>
+	callee:	[32mFixed<.if>[0m
+	arg 0:	(not.0+58 (mod-member?.0+33 (car.0+206 cur.2+5) names.2+4))
+	arg 1:	(error.0+2 module: export is not defined in module  name.2+1 :  (car.0+206 cur.2+5))
+[34m  7[0m: apply
+	callee:	[32m.if[0m
+	arg 0:	(not.0+58 (mod-member?.0+33 (car.0+206 cur.2+5) names.2+4))
+	arg 1:	(error.0+2 module: export is not defined in module  name.2+1 :  (car.0+206 cur.2+5))
+[34m  8[0m: error.0+2
+	callee:	[32mExpr<? args.2+0>[0m
+	arg 0:	module: export is not defined in module 
+	arg 1:	badm
+	arg 2:	: 
+	arg 3:	missing
+[34m  9[0m: apply
+	callee:	[32mExpr<? args.2+0>[0m
+	arg 0:	module: export is not defined in module 
+	arg 1:	badm
+	arg 2:	: 
+	arg 3:	missing
+[34m 10[0m: Fixed<.if>
+	callee:	[32mFixed<.if>[0m
+	arg 0:	error-hook.0+3
+	arg 1:	(error-hook.0+3 args.2+0)
+	arg 2:	(error-abort.0+10 args.2+0)
+[34m 11[0m: apply
+	callee:	[32m.if[0m
+	arg 0:	error-hook.0+3
+	arg 1:	(error-hook.0+3 args.2+0)
+	arg 2:	(error-abort.0+10 args.2+0)
+[34m 12[0m: error-abort.0+10
+	callee:	[32mExpr<error-abort args.2+0>[0m
+	arg 0:	(module: export is not defined in module  badm :  missing)
+[34m 13[0m: apply
+	callee:	[32mExpr<error-abort args.2+0>[0m
+	arg 0:	(module: export is not defined in module  badm :  missing)
+[34m 14[0m: abort.0+216
+	callee:	[32m.abort[0m
+[34m 15[0m: apply
+	callee:	[32m.abort[0m

@@ -1,0 +1,10 @@
+LANG-FEATURE-CODE feat lines=68 chars=3310 tokens=999 | base lines=64 chars=3319 tokens=955 | ratio=1.00
+LANG-ENGINE feat lines=32 chars=1349 tokens=414 | base lines=33 chars=1862 tokens=544 | base/feat=1.38x
+LANG-MICRO arc-lambda feature=19 base=32 saved=13
+LANG-MICRO bel-dyn feature=18 base=64 saved=46
+LANG-MICRO bel-defopt feature=31 base=82 saved=51
+LANG-MICRO shen-match feature=80 base=126 saved=46
+LANG-MICRO adt-match feature=59 base=130 saved=71
+LANG-TIME feat_ms=108 base_ms=109 (channel load included)
+LANG-DIFF-FEAT feat_only=safe/onerr-dyn-restore,uvar,adt-exhaustive,shen-compiled-steps; base_only=none
+LANG-FEATURES PASS (동치 결과 6/6, OK 11/FAIL 7, ADT 격차·dyn·uvar·patc 확인)

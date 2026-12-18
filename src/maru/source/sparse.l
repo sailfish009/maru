@@ -26,6 +26,9 @@
 (define-function bitset-first (b)
   (bitset-raw-first (bitset-mb b) (bitset-bits b)))
 
+(define-function bitset-next (b after)
+  (bitset-raw-next (bitset-mb b) (bitset-bits b) (+ after 1)))
+
 ;;; ---- open-addressing integer hash table (capacity power of two) ----
 (define-function hash-next-pow2 (n)
   (let ((c 8))

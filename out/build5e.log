@@ -1,0 +1,6 @@
+Embedded 76 source/template/generator files
+warning: overriding the module target triple with x86_64-pc-linux-gnu [-Woverride-module]
+1 warning generated.
+Built compiler-source image: /research/maru_v0.0005/runtime/maru-socket
+Self-reproducing compiler-source image; compiler Lisp executes through the evaluator.
+BUILT /research/maru_v0.0005/runtime/maru-socket

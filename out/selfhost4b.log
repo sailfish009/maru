@@ -1,0 +1,5 @@
+[image0] from seed maru-seed
+[image1] self
+[image2] self
+  fixed point reached at image2 (.ll identical to image1)
+PASS: self-host fixed point at generation 2

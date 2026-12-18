@@ -169,6 +169,10 @@
   (mb-grid-fill32 (packed-grid-mb g) (packed-grid-n g) (packed-grid-stride g)
                   (packed-grid-field-offset g field) val (packed-grid-base g)))
 
+(define-function packed-grid-collect-active! (g field bs-mb)
+  (mb-grid-collect-active (packed-grid-mb g) (packed-grid-n g) (packed-grid-stride g)
+                          (packed-grid-field-offset g field) (packed-grid-base g) bs-mb))
+
 (define-form define-packed-struct (name fields)
   (packed-register name fields)
   (let ((new (concat-symbols name '-new))
