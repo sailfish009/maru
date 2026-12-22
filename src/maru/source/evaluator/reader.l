@@ -145,7 +145,9 @@
 (define-function arc-ph? (x)
   (and (symbol? x)
        (let ((n (symbol->string x)))
-         (or (arc-str= n "_") (arc-str= n "_1") (arc-str= n "_2") (arc-str= n "_3")))))
+         (or (arc-str= n "_") (arc-str= n "_1") (arc-str= n "_2") (arc-str= n "_3")
+             (arc-str= n "_4") (arc-str= n "_5") (arc-str= n "_6")
+             (arc-str= n "_7") (arc-str= n "_8") (arc-str= n "_9")))))
 (define-function arc-mem? (x ys)
   (if (not (pair? ys)) false
       (if (arc-str= (symbol->string x) (symbol->string (car ys))) true (arc-mem? x (cdr ys)))))

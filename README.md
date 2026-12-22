@@ -1,207 +1,154 @@
-# maru v0.0005
+# maru v0.0024
 
-> v0.0004: adds C Q16 attention/batch-row kernels (see `docs/release-0004.md`); `verify.sh` -> `V0004-MARU-ALL-PASS`.
+Standalone Maru language/compiler/runtime implementation. This tree contains
+the Maru evaluator, LLVM IR compiler (`emit-llvm.l`), freestanding runtime and
+C FFI shims, bootstrap/self-host tools, Maru-only tests, and release records.
+The DLM logical kernel and agent are not part of this tree.
 
-Standalone **Maru** implementation (`maru_v0.0003`), separated from `dlm_v0.0557`.
-This tree contains the Maru runtime/compiler sources, bootstrap/self-host tools,
-Maru-only language/compiler/runtime tests, and documentation. DLM (`src/dlm`,
-agent/dialogue/network-provider code) is not included.
+`maru_v0.0024` keeps the same Maru language syntax/reader as `maru_v0.0015`;
+changes in `0016`–`0024` are in LLVM IR emission/optimization and GC policy.
 
-## Version summary
+## Latest state (v0.0024)
 
-- **v0.0001 (base extraction)**: minimal Maru core/runtime/compiler extracted from
-  the Maru part of `dlm_v0.0556`, with language forms/compiler passes up to the
-  extreme-language work (ADT checks, nested/match patterns, `letrec`, `safe/onerr`,
-  runtime special-form synthesis, partial evaluation, tail calls, etc.).
-- **v0.0002**: opaque packed SoA arenas, non-boxing typed/Q16 primitives, Undo
-  Trail, lazy choice/best-first search, bitset/open-address hash, atomic binary
-  checkpoints, balanced decision-tree dispatch.
-- **v0.0003**:
-  - 7 freestanding C Q16 tensor kernels over opaque `<memory-block>` contiguous
-    **i64** elements (`mb-q16-*` bindings in `evaluator/arrays.l`):
-    - `mb-q16-matvec` (optional bias via negative element offset)
-    - `mb-q16-linear-bwd` (accumulates `dW` and `dx`)
-    - `mb-q16-topk` (deterministic O(n·k), ties choose smaller index)
-    - `mb-q16-softmax`
-    - `mb-q16-layernorm`
-    - `mb-q16-adam-step!` (Q16 Adam, gradient scale 256, ratio clamp ±4.0 Q16)
-    - `mb-q16-sign-step!` (3-value loss-gradient descent: `w -= lr` when
-      `g > threshold`, `w += lr` when `g < -threshold`)
-  - `memory-block` constructor now records byte capacity in its size slot, so
-    `memory-block/length` reports the allocated byte count (previously 0);
-    gate `G-MEMBLOCK-LEN`.
-  - `G-Q16-KERNELS`, `G-Q16-KERNEL-BENCH` gates; `G-ARITH-PEEP` ptrtoint
-    threshold updated 6300 → 7200 for the new C-FFI bindings (observed 6882).
-- i64 elements are used instead of int32 for the tensor kernels to avoid Q16
-  Adam second-moment overflow.
+- **B5 unused-inttoptr suppression** (`0.0024`): `emit-gen-buffer` pre-computes
+  dead `inttoptr %oop` emitter outputs (arith, cmp, NEG, LOGIC-NOT, LOAD-I8,
+  STORE-I8, INTTOPTR) whose result has no live later references; emitters skip
+  only the final `inttoptr` line while recording aliases. `dead_all 345 -> 0`,
+  `inttoptr` total 3486 -> 3141, `.ll` lines 51835 -> 51490.
+- **B4 STORE-I8 small alias** (`0.0023`): STORE-I8 reuses an i8 small alias
+  for `store i8`/`zext` and omits `ptrtoint %oop val to i8`; residual pairs
+  3 -> 0, ptrtoint rows 2175 -> 2172, lines 51838 -> 51835.
+- **O3 small-width aliases** (`0.0022`): `*small-alias*` for cmp i1 results
+  and LOAD-I8 i8 results; `word-operand` emits `zext i1/i8 ... to %word`
+  instead of `ptrtoint %oop ... to %word`; residual pairs 248 -> 3 (i1 233 +
+  i8 12 removed), ptrtoint 2420 -> 2175.
+- **B2 dead-literal deferral** (`0.0021`): `emit-gen-buffer` suppresses
+  unreferenced literal `LOAD` `inttoptr` lines while preserving word aliases;
+  `dead_lit 2428 -> 0`, lines 54266 -> 51838 (`PREREG-MISS`: dead_all predicted
+  239, observed 332, baseline non-literal dead retained).
+- **B1 non-literal word aliases** (`0.0020`): `*word-alias*` extended to
+  INTTOPTR/`NEG`/LOGIC-NOT `%word` producers; residual word_reg roundtrip
+  111 -> 0, lines 54377 -> 54266, ptrtoint 2531 -> 2420.
+- **G1 adaptive GC threshold** (`0.0017`, retained): `gc/adaptive-gc-factor=2`,
+  floor `gc/min-allocations-until-gc=131072`, guarded `threshold > 1` update.
+- **G2/G3 probes** (`0.0018`/`0.0019`): recorded PREREG-MISS and retracted;
+  final tree keeps the G1 baseline and structural gates.
+- **Cumulative B1–B5** (`maru_v0.0019` -> `v0.0024`): `.ll` lines
+  54377 -> **51490** (-2887), residual roundtrip pairs 359 -> **0**,
+  dead_lit 2428 -> **0**, dead_all 345 -> **0**, ptrtoint rows 2172,
+  language syntax unchanged.
+- Verification records: `opt -passes=verify` rc0, self-host fixed point at
+  generation 2 (`out/selfhost24.log`), full `verify.sh` PASS with
+  `V0024-MARU-ALL-PASS`, differential semantic outputs equal across the five
+  B2–B5 test comparisons (`G-B2-SEMANTIC` … `G-B5-SEMANTIC`).
+
+## Version history
+
+- `0.0024`: B5 suppress unused inttoptr emitter outputs; `G-DEAD-OOP-B5`,
+  `G-B5-SEMANTIC`; `V0024-MARU-ALL-PASS`.
+- `0.0023`: B4 STORE-I8 reuses i8 small alias; all residual pairs zero;
+  `G-STORE-I8-ALIAS-B4`, `G-B4-SEMANTIC`.
+- `0.0022`: O3 small aliases lower to zext at `word-operand`;
+  `G-SMALL-ALIAS-B3`, `G-B3-SEMANTIC`.
+- `0.0021`: B2 defer dead literal LOAD inttoptr; `G-LITERAL-DEFER-B2`,
+  `G-B2-SEMANTIC`.
+- `0.0020`: B1 extend word-alias to non-literal `%word` producers;
+  `G-WORD-ALIAS-B1`.
+- `0.0019`: C0 structural gates kept; G3 prefilter probe retracted.
+- `0.0018`: G2 free-list candidate probe retracted.
+- `0.0017`: G1 adaptive GC threshold + STORE-OOP guard cleanup.
+- `0.0016`: literal word-alias propagation + native PC profiler.
+- `0.0015`: ADDR/CALL opaque-pointer bitcast cleanup; `G-ADDR-CALL-LOWERING`.
+- `0.0010`–`0.0014`: BRIF/LOGIC-NOT/opaque-load/store lowering and bounded
+  lowering certificates.
+- `0.0001`–`0.0008`: base extraction, packed arenas/Q16/search/checkpoint,
+  C Q16 attention/batch/Adam kernels, brevity forms, compiler audit/lowering
+  graph.
 
 ## Layout
 
-- `src/maru/` — Maru source: evaluator/GC/reader/printer (`source/evaluator/`),
-  LLVM compiler (`source/compiler/`), platforms/C shims (`source/platforms/`,
-  `source/c/`), language modules (`bel.l`, `adt.l`, `pattern.l`, `patc.l`,
-  `arc.l`, `signature.l`, ...), `boot.l`, and `tools-for-build/`.
-- `channel.lst` — core channel: `src/maru/boot.l`, `arc.l`, `conversion.l`,
-  `arena.l`, `sparse.l`, `nondet.l`, `checkpoint.l`, `dectree.l`.
-- `src/maru/source/c/maru_packed.c` — native freestanding primitives: typed
-  memory, Q16 scalar/grid/tensor kernels, open-addressing hash, bitset, FNV-1a
-  checksum, atomic checkpoint syscalls.
-- `src/maru/source/evaluator/arrays.l` — C FFI declarations and vm-functions:
-  `mb-typed-load/store`, `mb-copy-range`, `mb-zero`, packed-grid kernels,
-  `mb-q16-mul/div`, `mb-q16-matvec`, `mb-q16-linear-bwd`, `mb-q16-topk`,
-  `mb-q16-softmax`, `mb-q16-layernorm`, `mb-q16-adam-step!`,
-  `mb-q16-sign-step!`, hash/bitset raw kernels, file checkpoint syscalls.
-- Language modules in `src/maru/source/`:
-  - `arena.l`: `define-packed-struct` / `define-packed-grid` opaque SoA arenas
-    with typed fields (`i8/i16/i32/i64/q16/bit`) and Q16 dot/add/sum/fill.
-  - `sparse.l`: memory-block bitset (`bitset-*`) and open-addressing integer hash
-    (`hash-*`).
-  - `nondet.l`: byte-granular Undo Trail (`trail-*`, `with-branch`) and lazy
-    choice streams / best-first / bounded top-K beam (`choice-*`, `best-first`,
-    `choice-top-k`).
-  - `checkpoint.l`: atomic header+payload binary checkpoint
-    (`checkpoint-save/load`, `packed-grid-save/load`, schema hash, FNV-1a
-    checksum, tmp+fsync+rename).
-  - `dectree.l`: balanced symbol-tag decision-tree `match-dt`.
-- `runtime/seed/maru-seed` — ordinary seed used to rebuild the compiler-source image.
-- `runtime/maru-socket` (+ `.ll`, `.payloads.json`) — built compiler-source runtime.
-- `tools/build_maru_socket.sh` — rebuild `runtime/maru-socket` from the seed.
-- `tools/selfhost_fixedpoint.sh` — self-host fixed point check (seed → image0 → image1…).
-- `tools/measure_kernel_bench.py` — wall-clock comparison of C Q16 matvec vs
-  interpreted `<array>` loop.
-- `verify.sh` / `verify_all.sh` — standalone Maru gates (41 gates) and
-  fixed-point verification.
-- `tests/` — Maru-only fixtures + support helpers (`emit`, `l-len`, `l-nth`, `l-map`, ...),
-  including `test_tensor_kernels.l`, `test_memblock_len.l`, `bench_kernel_c.l`,
-  `bench_kernel_interp.l`.
-- `docs/release-0001.md`, `docs/release-0002.md`, `docs/release-0003.md` —
-  release notes and verified feature summaries.
+- `src/maru/` — evaluator/GC/reader/printer (`source/evaluator/`), LLVM
+  compiler (`source/compiler/emit-llvm.l`), platform/C shims
+  (`source/platforms/`, `source/c/`), language modules (`bel.l`, `adt.l`,
+  `pattern.l`, `patc.l`, `arc.l`, `brevity.l`, `signature.l`, ...),
+  `boot.l`, and `tools-for-build/`.
+- `channel.lst` — core channel sources loaded into the runtime.
+- `src/maru/source/c/maru_packed.c` — freestanding typed memory, Q16 scalar/grid/
+  tensor kernels, hash/bitset, FNV-1a, atomic checkpoint syscalls; BearSSL/TLS
+  shims built when BearSSL is available.
+- `src/maru/source/evaluator/arrays.l` — C FFI declarations and `mb-q16-*`
+  kernel bindings (`matvec`, `linear-bwd`, `topk`, `softmax`, `layernorm`,
+  `adam-step!`, `sign-step!`) plus memory-block/packed operations.
+- `src/maru/source/arena.l`, `sparse.l`, `nondet.l`, `checkpoint.l`,
+  `dectree.l` — packed SoA arenas, bitset/open-address hash, Undo Trail and
+  choice/best-first/beam search, atomic binary checkpoints, balanced
+  decision-tree dispatch.
+- `runtime/seed/maru-seed` — ordinary seed used to rebuild the compiler image.
+- `runtime/maru-socket` (+ `.ll`, `.payloads.json`) — built compiler-source
+  runtime; latest `.ll` has 51,490 lines.
+- `tools/build_maru_socket.sh` — rebuild runtime from seed.
+- `tools/selfhost_fixedpoint.sh` — seed -> image0 -> image1.. fixed-point check
+  (expected generation 2).
+- `verify.sh` / `verify_all.sh` — 56 standalone Maru gates and fixed-point/full
+  suite markers (`V0024-MARU-ALL-PASS`, `V0024-ALL-SUITES-PASS`).
+- `tools/audit_*` — lowering/alias/GC/B1–B5 audit scripts; `tools/check_b*_semantic.py`
+  — pre/post runtime differential semantic checks.
+- `tests/` — Maru-only language/runtime/compiler fixtures.
+- `docs/release-0001.md` … `docs/release-0024.md` — release records.
 
-## Building from source
+## Building and verifying
 
 ### Requirements
 
-- Linux x86-64 environment with `bash`, `clang`, `python3` (embedded-source
-  generator), `realpath`, `cmp`, and `find`.
-- BearSSL source checkout for freestanding TLS/crypto/trust-anchor objects.
-  Default path `/research/BearSSL`; override with `BEARSSL_DIR=/path/to/BearSSL`.
-  The build expects `$BEARSSL_DIR/src` and `$BEARSSL_DIR/inc` and compiles
-  BearSSL C sources itself (all files except `src/rand/sysrng.c`).
-- An ordinary Maru seed binary: `runtime/seed/maru-seed` (included). Do not use
-  the built `runtime/maru-socket` as the normal seed: it carries an embedded
-  source snapshot and can hide source edits. Override with `SEED=/path/to/seed`.
+- Linux x86-64 with `bash`, `clang`, `python3`, `realpath`, `cmp`, `find`.
+- BearSSL checkout for TLS/crypto/trust-anchor objects; default
+  `/research/BearSSL`, override `BEARSSL_DIR`.
+- Ordinary seed binary `runtime/seed/maru-seed` (included). Do not use the
+  built `runtime/maru-socket` as the normal seed because it embeds a source
+  snapshot and can hide source edits. Override with `SEED=/path/to/maru-seed`.
 
-Prebuilt `runtime/maru-socket`, `runtime/maru-socket.ll`, and
-`runtime/maru-socket.payloads.json` are included, so `verify.sh` works without
-rebuilding.
-
-### 1. Rebuild the compiler-source image (`tools/build_maru_socket.sh`)
+### Rebuild and fixed point
 
 ```bash
-cd /research/maru_v0.0003
-bash tools/build_maru_socket.sh                 # writes runtime/maru-socket (+ .ll, .payloads.json)
-bash tools/build_maru_socket.sh /tmp/maru-out   # optional explicit output path
-SEED=/path/to/maru-seed BEARSSL_DIR=/opt/BearSSL bash tools/build_maru_socket.sh
+cd /research/maru_v0.0024
+bash tools/build_maru_socket.sh          # ~45-70 s; writes runtime/maru-socket(.ll/.payloads.json)
+bash tools/selfhost_fixedpoint.sh        # ~2-3 min; expects image2 == image1
 ```
 
-The script is a thin driver around `src/maru/tools-for-build/build-compiler-image.sh`:
+The build copies `src/maru/` to a temporary work directory, runs the seed over
+the bootstrap chain to emit `compiler.ll`, compiles C shims with freestanding
+flags, links the static freestanding ELF with clang, and writes
+`runtime/maru-socket`, `runtime/maru-socket.ll`, and
+`runtime/maru-socket.payloads.json`.
 
-1. Creates a temporary work directory and copies `src/maru/` there (no in-tree
-   build directory is polluted).
-2. Normal path (without `--self`): copies `source/` and `boot.l`, runs
-   `embed-compiler-sources.py`, then runs the seed binary with `-O` over the
-   bootstrapping chain (`prepare` → `boot.l` → `host-ready` → `early` →
-   `boot.l` → `late` → `load-platform` → `image/eval.l` → `run-compiler`) to
-   emit `compiler.ll`.
-3. Compiles the C shims (`array_view_join.c`, `maru_crypto_shim.c`,
-   `maru_packed.c`; with BearSSL also `maru_bearssl.c`, `maru_tls.c`,
-   `maru_ta.c`, `maru_dns.c`, and BearSSL objects) with freestanding flags
-   (`-ffreestanding -fno-stack-protector -fno-builtin`).
-4. Links the emitted LLVM IR and C objects as a static freestanding ELF
-   (`clang -O3 -fPIE -nostdlib -nostartfiles -ffreestanding ... -Wl,-Bstatic,-no-pie`)
-   and writes `runtime/maru-socket`, `runtime/maru-socket.ll`, and
-   `runtime/maru-socket.payloads.json`.
-
-A normal build takes roughly 35–40 seconds on the reference machine and ends with
-`BUILT /research/maru_v0.0003/runtime/maru-socket`. Reference build metrics
-(current tree, `maru-seed`):
-- `runtime/maru-socket.ll`: ~52,714 lines / 2,690,936 bytes
-- `runtime/maru-socket`: 1,306,568 bytes; `.text` 1,179,335 bytes
-- `ptrtoint %oop`: 6,882 (gate `G-ARITH-PEEP` threshold 7,200)
-- C matvec vs interpreted `<array>` benchmark (32×32 × 200 calls, startup
-  subtracted, best-of-2; varies by run): latest observed
-  `KERNEL-BENCH base_ms=108.8 c_ms=0.28 interp_ms=180.50 speedup=645.5x`
-  (earlier runs 668–774x). Caveat: interpreted baseline calls C
-  `mb-q16-mul` per element, isolating loop overhead; full transformer step
-  includes attention/backward/Adam and shows lower speedup.
-
-### 2. Self-host fixed point (`tools/selfhost_fixedpoint.sh`)
+### Verify
 
 ```bash
-bash tools/selfhost_fixedpoint.sh
-# [image0] from seed maru-seed
-# [image1] self
-# [image2] self
-#   fixed point reached at image2 (.ll identical to image1)
-# PASS: self-host fixed point at generation 2
+bash verify.sh        # 56 offline Maru gates; prints V0024-MARU-ALL-PASS
+bash verify_all.sh    # verify.sh + self-host fixed point; V0024-ALL-SUITES-PASS
 ```
 
-- `image0` is built from `runtime/seed/maru-seed` in normal mode.
-- `image1..` are built with `build-compiler-image.sh --self <prev> <next>`: the
-  previous compiled image runs `boot.l image/generate.l` and compiles the next image.
-- Generations are compared by byte-identical `.ll` (`cmp` on `image{n-1}.ll` vs
-  `image{n}.ll`); default `GENS=3` (override with `GENS=...`, `SEED=...`).
-- Expected result for this tree: generation 2 (takes about 2 minutes).
+`verify.sh` uses the prebuilt runtime unless `--rebuild` is passed. Latest
+verified state: `verify.sh` rc0 (`out/verify24.log`), selfhost generation 2
+(`out/selfhost24.log`), `opt -passes=verify` rc0 on `runtime/maru-socket.ll`,
+and B1–B5 semantic differential tests `diffs=0`.
 
-### 3. Verify
-
-```bash
-bash verify.sh        # offline Maru language/compiler/runtime gates (41 gates)
-bash verify_all.sh    # verify.sh + self-host fixed point
-```
-
-`verify.sh` uses the prebuilt `runtime/maru-socket` if present (pass `--rebuild`
-to call `tools/build_maru_socket.sh` first). `verify_all.sh` runs `verify.sh` and
-`tools/selfhost_fixedpoint.sh` and prints `V0003-ALL-SUITES-PASS`.
-
-Gate list (41): language/compiler/ADT/tail/PE/packed/sparse/nondet/checkpoint/
-dectree plus v0.0003 `G-Q16-KERNELS`, `G-Q16-KERNEL-BENCH`, `G-MEMBLOCK-LEN`.
-Latest `verify.sh` run: `V0003-MARU-ALL-PASS` (~11s); self-host fixed point:
-generation 2 (~1m55s).
-
-### Build notes / pitfalls
+### Build notes
 
 - `clang` may print a harmless `overriding the module target triple` warning;
-  success is `BUILT ...` and exit code 0.
-- BearSSL must be available for a complete TLS-capable runtime; without it the
-  link cannot produce the full runtime.
-- The seed predates `safe`/`onerr`/`error-hook`: bootstrap code executed by the
-  seed must not call those forms. Runtime tests/user programs on the newly built
-  `maru-socket` support them.
-- Do not edit `runtime/maru-socket.ll` manually; rebuild from `src/maru/`. After
-  compiler/evaluator changes, run `tools/selfhost_fixedpoint.sh` and
-  `verify_all.sh`.
-- `memory-block/length` returns **bytes** (v0.0003 constructor records capacity);
-  Q16 tensor kernels use i64 element offsets (`element * 8` bytes).
-- The self-host fixed point and `runtime/maru-socket.ll` are deterministic from
+  success ends with `BUILT ...` and exit code 0.
+- BearSSL is required for a complete TLS-capable runtime.
+- The seed predates `safe`/`onerr`/`error-hook`; bootstrap code executed by the
+  seed must avoid those forms.
+- Do not edit `runtime/maru-socket.ll` manually; rebuild from `src/maru/` and
+  run `tools/selfhost_fixedpoint.sh` after compiler/evaluator changes.
+- `memory-block/length` reports bytes; Q16 tensor kernels use i64 element
+  offsets (`element * 8` bytes).
+- `runtime/maru-socket.ll` and the selfhost fixed point are deterministic from
   the checked-in seed.
-
-## Quick start
-
-```bash
-cd /research/maru_v0.0003
-bash verify.sh                 # offline Maru gates
-bash verify_all.sh             # gates + self-host fixed point
-```
-
-There is no in-tree `maru-repl.sh` in this standalone tree; use the built
-`runtime/maru-socket` with `channel.lst` files for script/REPL experiments.
 
 ## Origin and license
 
-Maru is vendored under `LICENSE.maru`; see `maru.lock`. The base extraction is
-taken from the Maru portion of `dlm_v0.0556` (features 0521–0556); `maru_v0.0002`
-adds packed-arena, nondeterministic, sparse-index, checkpoint and decision-tree
-modules; `maru_v0.0003` adds the Q16 tensor kernels, memory-block byte-length
-fix, and descent-convention `mb-q16-sign-step!`. The DLM logical kernel and agent
-are not part of this tree.
+Maru is vendored under `LICENSE.maru`; see `maru.lock`. The base extraction
+comes from the Maru portion of `dlm_v0.0556` (features up to 0556). The DLM
+logical kernel and agent are not part of this tree.

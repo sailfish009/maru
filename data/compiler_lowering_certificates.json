@@ -1,0 +1,217 @@
+{
+  "schema": "maru-lowering-cert-v1",
+  "checker_version": "dlm-ir-refinement-cert-v2",
+  "allowed_assumptions": [
+    "model/bitwidth=4",
+    "model/ptrtoint-null=0",
+    "model/no-ub-in-domain",
+    "model/icmp-result-i1",
+    "model/zext-i1-to-word",
+    "model/mem-bytes=32",
+    "model/element-size=%oop=8",
+    "model/element-size=i8=1",
+    "model/alignment=8",
+    "model/alignment=1",
+    "model/in-bounds-index",
+    "model/no-aliasing-in-domain",
+    "model/pointer-arithmetic=affine"
+  ],
+  "forbidden": [
+    "sorry",
+    "unchecked-axiom",
+    "call",
+    "tailcall",
+    "syscall",
+    "malloc",
+    "free",
+    "tls"
+  ],
+  "certificates": [
+    {
+      "id": "brif-opaque-null",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l BRIF",
+      "effect": "pure",
+      "old_ir": "%r1 = ptrtoint %oop %p to %word; %r2 = icmp ne %word %r1, 0; br i1 %r2",
+      "new_ir": "%r1 = icmp ne %oop %p, null; br i1 %r1",
+      "domain": "p in 0..15 (abstract %oop pointer/null model)",
+      "observable": "branch-taken bit",
+      "relation": "old == new (one-direction refinement)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/ptrtoint-null=0",
+        "model/no-ub-in-domain",
+        "model/icmp-result-i1"
+      ]
+    },
+    {
+      "id": "logic-not-opaque-null",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l LOGIC-NOT",
+      "effect": "pure",
+      "old_ir": "ptrtoint %oop %p -> %word; icmp eq %word, 0; zext i1 -> %word; inttoptr %word -> %oop",
+      "new_ir": "icmp eq %oop %p, null; zext i1 -> %word; inttoptr %word -> %oop",
+      "domain": "p in 0..15 (abstract %oop pointer/null model)",
+      "observable": "result %oop boolean word",
+      "relation": "old == new (one-direction refinement)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/ptrtoint-null=0",
+        "model/no-ub-in-domain",
+        "model/icmp-result-i1",
+        "model/zext-i1-to-word"
+      ]
+    },
+    {
+      "id": "load-oop-opaque",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l LOAD-OOP",
+      "effect": "mem-read",
+      "old_ir": "bitcast %oop base to [0 x %oop]*; gep [0 x %oop], ..., 0, idx; load %oop, %oop*",
+      "new_ir": "gep %oop, %oop base, idx; load %oop, %oop",
+      "domain": "aligned byte-array memory, base in {0,8}, idx in {0,1}; %oop element 8 bytes",
+      "observable": "loaded %oop and address",
+      "relation": "old == new for all bounded aligned states",
+      "memory_model": {
+        "kind": "element-load",
+        "element_size": 8,
+        "mem_bytes": 32,
+        "alignment": 8,
+        "bases": [
+          0,
+          8
+        ],
+        "indices": [
+          0,
+          1
+        ]
+      },
+      "assumptions": [
+        "model/mem-bytes=32",
+        "model/element-size=%oop=8",
+        "model/alignment=8",
+        "model/in-bounds-index",
+        "model/no-aliasing-in-domain"
+      ]
+    },
+    {
+      "id": "store-oop-opaque",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l STORE-OOP",
+      "effect": "mem-write",
+      "old_ir": "bitcast %oop base to [0 x %oop]*; gep [0 x %oop], ..., 0, idx; store %oop val, %oop*",
+      "new_ir": "gep %oop, %oop base, idx; store %oop val, %oop",
+      "domain": "aligned byte-array memory, base in {0,8}, idx in {0,1}, val in 0..3",
+      "observable": "resulting memory bytes and stored value",
+      "relation": "old == new for all bounded aligned states",
+      "memory_model": {
+        "kind": "element-store",
+        "element_size": 8,
+        "mem_bytes": 32,
+        "alignment": 8,
+        "bases": [
+          0,
+          8
+        ],
+        "indices": [
+          0,
+          1
+        ]
+      },
+      "assumptions": [
+        "model/mem-bytes=32",
+        "model/element-size=%oop=8",
+        "model/alignment=8",
+        "model/in-bounds-index",
+        "model/no-aliasing-in-domain"
+      ]
+    },
+    {
+      "id": "load-i8-opaque",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l LOAD-I8",
+      "effect": "mem-read",
+      "old_ir": "bitcast %oop base to [0 x i8]*; gep [0 x i8], ..., 0, idx; load i8, i8*",
+      "new_ir": "gep i8, %oop base, idx; load i8, %oop",
+      "domain": "byte-array base in 0..3, idx in 0..1; i8 alignment 1",
+      "observable": "loaded i8 and address",
+      "relation": "old == new for all bounded byte states",
+      "memory_model": {
+        "kind": "element-load",
+        "element_size": 1,
+        "mem_bytes": 32,
+        "alignment": 1,
+        "bases": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "indices": [
+          0,
+          1
+        ]
+      },
+      "assumptions": [
+        "model/mem-bytes=32",
+        "model/element-size=i8=1",
+        "model/alignment=1",
+        "model/in-bounds-index",
+        "model/no-aliasing-in-domain"
+      ]
+    },
+    {
+      "id": "store-i8-opaque",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l STORE-I8",
+      "effect": "mem-write",
+      "old_ir": "bitcast %oop base to [0 x i8]*; gep [0 x i8], ..., 0, idx; store i8 val, i8*",
+      "new_ir": "gep i8, %oop base, idx; store i8 val, %oop",
+      "domain": "byte-array base in 0..3, idx in 0..1, val in 0..15",
+      "observable": "resulting memory bytes and stored value",
+      "relation": "old == new for all bounded byte states",
+      "memory_model": {
+        "kind": "element-store",
+        "element_size": 1,
+        "mem_bytes": 32,
+        "alignment": 1,
+        "bases": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "indices": [
+          0,
+          1
+        ]
+      },
+      "assumptions": [
+        "model/mem-bytes=32",
+        "model/element-size=i8=1",
+        "model/alignment=1",
+        "model/in-bounds-index",
+        "model/no-aliasing-in-domain"
+      ]
+    },
+    {
+      "id": "sponentry-opaque",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l SPONENTRY",
+      "effect": "pure",
+      "old_ir": "bitcast %oop base to [0 x %oop]*; gep [0 x %oop], ..., 0, 1; bitcast %oop* to %oop",
+      "new_ir": "gep %oop, %oop base, 1",
+      "domain": "pointer arithmetic base in 0..3; %oop element 8 bytes",
+      "observable": "result pointer value",
+      "relation": "old == new affine pointer offset",
+      "memory_model": {
+        "kind": "pointer-add",
+        "element_size": 8,
+        "offset": 1,
+        "bases": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      "assumptions": [
+        "model/element-size=%oop=8",
+        "model/pointer-arithmetic=affine"
+      ]
+    }
+  ]
+}

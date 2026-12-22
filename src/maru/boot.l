@@ -234,6 +234,7 @@
 (require "source/adt.l")
 (require "source/destructuring.l")
 (require "source/iteration-min.l")
+(require "source/brevity.l")
 
 ;;; math
 

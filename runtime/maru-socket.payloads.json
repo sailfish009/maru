@@ -10,6 +10,7 @@
   "source/bootstrapping/host-ready.l",
   "source/bootstrapping/late.l",
   "source/bootstrapping/prepare.l",
+  "source/brevity.l",
   "source/c/cffi.l",
   "source/c/cgrov.l",
   "source/checkpoint.l",

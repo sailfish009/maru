@@ -180,7 +180,50 @@
 (define-form free-temps (temp)			`(%free-temps -c- ,temp))
 
 (define *word-alias* ())
+(define *small-alias* ())
+(define *dead-oop-list* ())
+
+(define-function dead-oop? (reg)
+  (let ((nm (if (local? reg) (<LOCAL>-name reg) reg)))
+    (member? nm *dead-oop-list*)))
+
+(define-function small-alias-find (nm table)
+  (let ((cur table) (res ()))
+    (while (and (pair? cur) (not res))
+      (if (equal nm (car (car cur))) (set res (car cur)))
+      (set cur (cdr cur)))
+    res))
+
+(define-function record-small-alias (outreg ty wordreg)
+  (set *small-alias*
+       (cons (cons (<LOCAL>-name outreg) (cons ty wordreg))
+             *small-alias*)))
 (define *cur-fn-name* ())
+
+(define-function word-alias-find (nm table)
+  (let ((cur table) (res ()))
+    (while (and (pair? cur) (not res))
+      (if (equal nm (car (car cur))) (set res (car cur)))
+      (set cur (cdr cur)))
+    res))
+
+(define-function word-operand (tmp inp -c-)
+  (let ((hit (word-alias-find (<LOCAL>-name inp) *word-alias*)))
+    (if hit
+        (cdr hit)
+      (let ((shit (small-alias-find (<LOCAL>-name inp) *small-alias*)))
+        (if shit
+            (let ((ty (car (cdr shit))) (wr (cdr (cdr shit))))
+              (println "	" tmp " = zext " ty " " wr " to %word")
+              tmp)
+          (let ()
+            (println "	" tmp " = ptrtoint %oop " inp " to %word")
+            tmp))))))
+
+(define-function record-word-alias (outreg wordreg)
+  (set *word-alias*
+       (cons (cons (<LOCAL>-name outreg) wordreg) *word-alias*)))
+
 
 (define-function accessible-variable-or-die (var -c-)
   (or (global-variable? var)
@@ -300,13 +343,130 @@
 
 (define mark-tail-calls)
 
+(define-function entry-alias-info (entry)
+  ;; returns (out-local kind) for inttoptr-producing instruction entries
+  (let* ((instr (car entry))
+         (tname (<type>-name (type-of instr)))
+         (regs (<instruction>-regs instr))
+         (n (array-length regs)))
+    (cond
+      ((member? tname (list (symbol->type-name 'EQ) (symbol->type-name 'LE)
+                            (symbol->type-name 'LT) (symbol->type-name 'GE)
+                            (symbol->type-name 'GT)
+                            (symbol->type-name 'ADD) (symbol->type-name 'SUB)
+                            (symbol->type-name 'MUL) (symbol->type-name 'DIV)
+                            (symbol->type-name 'AND) (symbol->type-name 'OR)
+                            (symbol->type-name 'XOR) (symbol->type-name 'ASL)
+                            (symbol->type-name 'ASR)))
+       (if (>= n 4) (list (array-at regs 3)
+                          (if (member? tname (list (symbol->type-name 'EQ) (symbol->type-name 'LE)
+                                                   (symbol->type-name 'LT) (symbol->type-name 'GE)
+                                                   (symbol->type-name 'GT)))
+                              "small" "word"))
+         ()))
+      ((member? tname (list (symbol->type-name 'NEG) (symbol->type-name 'LOGIC-NOT)))
+       (if (>= n 3) (list (array-at regs 2) "word") ()))
+      ((equal tname (symbol->type-name 'LOAD-I8))
+       (if (>= n 4) (list (array-at regs 3) "small") ()))
+      ((equal tname (symbol->type-name 'STORE-I8))
+       (if (>= n 5) (list (array-at regs 4) "word") ()))
+      ((equal tname (symbol->type-name 'INTTOPTR))
+       (if (>= n 1) (list (array-at regs 0) "word") ()))
+      (else ()))))
+
+(define-function arg-refs-local? (arg name)
+  (cond
+    ((local? arg) (equal (<LOCAL>-name arg) name))
+    ((pair? arg)
+     (or (arg-refs-local? (car arg) name)
+         (arg-refs-local? (cdr arg) name)))
+    (else false)))
+
+(define-function args-refs-local? (args name)
+  (if (not (pair? args)) false
+      (or (arg-refs-local? (car args) name)
+          (args-refs-local? (cdr args) name))))
+
+(define-function alias-consumed-position? (tname idx kind)
+  (cond
+    ((member? tname (list (symbol->type-name 'EQ) (symbol->type-name 'LE)
+                          (symbol->type-name 'LT) (symbol->type-name 'GE)
+                          (symbol->type-name 'GT)
+                          (symbol->type-name 'ADD) (symbol->type-name 'SUB)
+                          (symbol->type-name 'MUL) (symbol->type-name 'DIV)
+                          (symbol->type-name 'AND) (symbol->type-name 'OR)
+                          (symbol->type-name 'XOR) (symbol->type-name 'ASL)
+                          (symbol->type-name 'ASR)))
+     (or (= idx 0) (= idx 1)))
+    ((equal tname (symbol->type-name 'NEG)) (= idx 0))
+    ((member? tname (list (symbol->type-name 'LOAD-I8)
+                          (symbol->type-name 'LOAD-CELL)
+                          (symbol->type-name 'LOAD-OOP)
+                          (symbol->type-name 'STORE-I8)
+                          (symbol->type-name 'STORE-CELL)
+                          (symbol->type-name 'STORE-OOP)))
+     (or (= idx 1) (and (= idx 2) (equal kind "small")
+                        (equal tname (symbol->type-name 'STORE-I8)))))
+    (else false)))
+
+(define-function entry-live-refs-local? (entry name kind)
+  (let* ((instr (car entry)) (args (cdr entry))
+         (tname (<type>-name (type-of instr)))
+         (cur args) (i 0) (found false))
+    (while (and (pair? cur) (not found))
+      (if (and (arg-refs-local? (car cur) name)
+               (not (alias-consumed-position? tname i kind)))
+          (set found true))
+      (set cur (cdr cur)) (set i (+ i 1)))
+    found))
+
+(define-function later-live-refs-local? (buffer start end name kind)
+  (let ((i start) (found false))
+    (while (and (< i end) (not found))
+      (if (entry-live-refs-local? (array-at buffer i) name kind) (set found true))
+      (set i (+ i 1)))
+    found))
+
+(define-function compute-dead-oops (buffer n)
+  (set *dead-oop-list* ())
+  (let ((i 0))
+    (while (< i n)
+      (let* ((entry (array-at buffer i))
+             (info (entry-alias-info entry)))
+        (if (pair? info)
+            (let ((out (car info)) (kind (car (cdr info))))
+              (if (and (local? out)
+                       (not (later-live-refs-local? buffer (+ i 1) n
+                                                    (<LOCAL>-name out) kind)))
+                  (set *dead-oop-list*
+                       (cons (<LOCAL>-name out) *dead-oop-list*))))))
+      (set i (+ i 1)))))
+
 (define-function emit-gen-buffer (-c-)
   (mark-tail-calls (<compiler>-gen-buffer -c-))
   (set *word-alias* ())
-  (array-do entry (<compiler>-gen-buffer -c-)
-    ;; GENE = GEN Emit
-    (emit-comment 3 "GENE of "(first entry)", args: "(rest entry))
-    (apply emit-instruction (cons -c- entry))))
+  (set *small-alias* ())
+  (let* ((buffer (<compiler>-gen-buffer -c-))
+         (n (array-length buffer))
+         (i 0))
+    (compute-dead-oops buffer n)
+    (while (< i n)
+      (let* ((entry (array-at buffer i))
+             (instr (car entry))
+             (args (cdr entry))
+             (lit-out (if (and (equal (symbol->type-name 'LOAD) (<type>-name (type-of instr)))
+                               (pair? args) (is <LITERAL> (car args)))
+                          (array-at (<instruction>-regs instr) 0) ()))
+             (dead-lit
+              (and (local? lit-out)
+                   (not (later-live-refs-local? buffer (+ i 1) n (<LOCAL>-name lit-out) "word")))))
+        (if dead-lit
+            (record-word-alias lit-out (car args))
+          (do
+            ;; GENE = GEN Emit
+            (emit-comment 3 "GENE of "(first entry)", args: "(rest entry))
+            (apply emit-instruction (cons -c- entry)))))
+      (set i (+ i 1)))))
 
 (define-selector compile-definition)
 (define-selector compile-call-to)
@@ -505,7 +665,10 @@
   ((LOCAL _ _)			(println "	"$reg1" = sext "$2" "$1" to "$3)))
 
 (define-instruction INTTOPTR	(true 1 true)
-  ((LOCAL _)			(println "	"$reg1" = inttoptr "$2" "$1" to %oop")))
+  ((LOCAL _)			(if (not (dead-oop? $reg1))
+                                    (println "	"$reg1" = inttoptr "$2" "$1" to %oop"))
+                                (when (equal $2 '%word)
+                                  (record-word-alias $reg1 $1))))
 
 (define-instruction BITCAST	(true 1 true)
   ((_ _ _)			(println "	"$reg1" = bitcast "$2" "$1" to "$3)))
@@ -519,7 +682,8 @@
 
 (define-instruction LOAD	(false 1 true)
   ;; args: ptr type (for method dispatch)
-  ((LITERAL long)		(println "	"$reg1" = inttoptr %word "$1" to %oop"))
+  ((LITERAL long)		(println "	"$reg1" = inttoptr %word "$1" to %oop")
+                                (record-word-alias $reg1 $1))
   ((STACK-CELL _)		(println "	"$reg1" = load %oop, %oop* "$1))
   ((GLOBAL _)			(println "	"$reg1" = load %oop, %oop* "$1))
   ((GLOBAL string)		(if (feature emit-with-object-headers)
@@ -552,10 +716,8 @@
                                   (println "	"$reg2" = getelementptr [" length " x i8], [" length " x i8]* "$1", %word 0, %word 0")))
   ((CONSTANT array)		(let* ((arr (<CONSTANT>-value $1))
                                        (length (array-length arr)))
-                                  (println "	"$reg1" = getelementptr [" length " x %oop], [" length " x %oop]* "$1", %word 0, %word 0")
-                                  (println "	"$reg2" = bitcast %oop* "$reg1" to %oop")))
-  ((_ _)			(println "	"$reg1" = getelementptr %oop, %oop* "$1", %word 0")
-				(println "	"$reg2" = bitcast %oop* "$reg1" to %oop")))
+                                  (println "	"$reg2" = getelementptr %oop, %oop "$1", %word 0")))
+  ((_ _)			(println "	"$reg2" = getelementptr %oop, %oop "$1", %word 0")))
 
 ;; llvm.sponentry is only supported on arm64
 ;; reported as: https://github.com/llvm/llvm-project/issues/164427
@@ -564,11 +726,9 @@
     (define-instruction SPONENTRY	(false 1 true)
       (()				(println "	"$reg1" = call ptr @llvm.sponentry()")))
   ;; therefore we need to do this complicated version (it's llvm.frameaddress() + 1 pointer)
-  (define-instruction SPONENTRY	(false 4 true)
+  (define-instruction SPONENTRY	(false 2 true)
     (()				(println "	"$reg1" = call ptr @llvm.frameaddress(i32 0)")
-     (println "	"$reg2" = bitcast %oop "$reg1" to [0 x %oop]*")
-     (println "	"$reg3" = getelementptr [0 x %oop], [0 x %oop]* "$reg2", %word 0, %word 1")
-     (println "	"$reg4" = bitcast %oop* "$reg3" to %oop"))))
+     (println "	"$reg2" = getelementptr %oop, %oop "$reg1", %word 1"))))
 
 (define-instruction CALL	(false 2 true)
   ;; NOTE only the third variant uses two tmp's; first two ignores/"wastes" $reg1
@@ -587,10 +747,7 @@
                                                 (<C-function>-vararg? $1)
                                                 ()))
   ((LOCAL _)			(let ((param-types (map (lambda _ '%oop) $2)))
-                                  (print "	"$reg1" = bitcast %oop "$1" to ")
-                                  (emit-llvm-fn-type '%oop param-types ())
-                                  (println "*")
-                                  (emit-llvm-call $reg2 $reg1 $2 '%oop param-types () ()))))
+                                  (emit-llvm-call $reg2 $1 $2 '%oop param-types () ()))))
 
 (define-instruction TAILCALL	(false 2 true)
   ;; 0550: tail-position direct global call (caller function has no stack address taken)
@@ -656,44 +813,30 @@
 (define-instruction BR		()
   ((LABEL)			(println "	br label %"$1)))
 
-(define-instruction BRIF	(true 2 false)
-  ((LOCAL LABEL LABEL)		(println "	"$reg1" = ptrtoint %oop "$1" to %word")
-				(println "	"$reg2" = icmp ne %word "$reg1", 0")
-				(println "	br i1 "$reg2", label %"$2", label %"$3)))
+(define-instruction BRIF	(true 1 false)
+  ((LOCAL LABEL LABEL)		(println "	"$reg1" = icmp ne %oop "$1", null")
+				(println "	br i1 "$reg1", label %"$2", label %"$3)))
 
 (define-instruction PHI		(false 1 true)
   ((LOCAL LABEL LOCAL LABEL)
    (println "	"$reg1" = phi %oop [ "$1", %"$2" ], [ "$3", %"$4" ]")))
 
+(define-function emit/neg-local (val r1 r2 r3 -c-)
+  (let ((w1 (word-operand r1 val -c-)))
+    (println "	"r2" = sub nsw %word 0, "w1)
+    (if (not (dead-oop? r3))
+        (println "	"r3" = inttoptr %word "r2" to %oop"))
+    (record-word-alias r3 r2)))
+
 (define-instruction NEG		(true 3 true)
-  ((LOCAL)			(println "	"$reg1" = ptrtoint %oop "$1" to %word")
-				(println "	"$reg2" = sub nsw %word 0, "$reg1)
-				(println "	"$reg3" = inttoptr %word "$reg2" to %oop")))
+  ((LOCAL)			(emit/neg-local $1 $reg1 $reg2 $reg3 -c-)))
 
-(define-instruction LOGIC-NOT	(true 4 true)
-  ((LOCAL)			(println "	"$reg1" = ptrtoint %oop "$1" to %word")
-				(println "	"$reg2" = icmp eq %word "$reg1", 0")
-				(println "	"$reg3" = zext i1 "$reg2" to %word")
-				(println "	"$reg4" = inttoptr %word "$reg3" to %oop")))
-
-(define-function word-alias-find (nm table)
-  (let ((cur table) (res ()))
-    (while (and (pair? cur) (not res))
-      (if (equal nm (car (car cur))) (set res (car cur)))
-      (set cur (cdr cur)))
-    res))
-
-(define-function word-operand (tmp inp -c-)
-  (let ((hit (word-alias-find (<LOCAL>-name inp) *word-alias*)))
-    (if hit
-        (cdr hit)
-      (let ()
-        (println "	" tmp " = ptrtoint %oop " inp " to %word")
-        tmp))))
-
-(define-function record-word-alias (outreg wordreg)
-  (set *word-alias*
-       (cons (cons (<LOCAL>-name outreg) wordreg) *word-alias*)))
+(define-instruction LOGIC-NOT	(true 3 true)
+  ((LOCAL)			(println "	"$reg1" = icmp eq %oop "$1", null")
+				(println "	"$reg2" = zext i1 "$reg1" to %word")
+				(if (not (dead-oop? $reg3))
+                                    (println "	"$reg3" = inttoptr %word "$reg2" to %oop"))
+                                (record-word-alias $reg3 $reg2)))
 
 (define-form define-cmp-instruction (instr-name llvm-comparator)
   `(define-instruction ,instr-name (true 4 true)
@@ -701,7 +844,9 @@
      (let ((w1 (word-operand $reg1 $1 -c-))
            (w2 (word-operand $reg2 $2 -c-)))
        (println "	"$reg3" = icmp " ,llvm-comparator " %word "w1", "w2)
-       (println "	"$reg4" = inttoptr i1 "$reg3" to %oop")))))
+       (if (not (dead-oop? $reg4))
+           (println "	"$reg4" = inttoptr i1 "$reg3" to %oop"))
+       (record-small-alias $reg4 "i1" $reg3)))))
 
 (define-cmp-instruction LT "slt")
 (define-cmp-instruction LE "sle")
@@ -716,7 +861,8 @@
      (let ((w1 (word-operand $reg1 $1 -c-))
            (w2 (word-operand $reg2 $2 -c-)))
        (println "	"$reg3" = " ,llvm-op " %word "w1", "w2)
-       (println "	"$reg4" = inttoptr %word "$reg3" to %oop")
+       (if (not (dead-oop? $reg4))
+           (println "	"$reg4" = inttoptr %word "$reg3" to %oop"))
        (record-word-alias $reg4 $reg3)))))
 
 (define-arithmetic-instruction ADD "add")
@@ -731,57 +877,76 @@
 (define-arithmetic-instruction ASL "shl")
 (define-arithmetic-instruction ASR "ashr")
 
+(define-function emit/load-i8-local (base idx r1 r2 r3 r4 -c-)
+  (let ((w1 (word-operand r1 idx -c-)))
+    (println "	"r2" = getelementptr i8, %oop "base", %word "w1)
+    (println "	"r3" = load i8, %oop "r2)
+    (if (not (dead-oop? r4))
+        (println "	"r4" = inttoptr i8 "r3" to %oop"))
+    (record-small-alias r4 "i8" r3)))
+
+(define-function emit/load-cell-local (base idx r1 r2 r3 -c-)
+  (let ((w1 (word-operand r1 idx -c-)))
+    (println "	"r2" = getelementptr i8, %oop "base", %word "w1)
+    (println "	"r3" = load %oop, %oop "r2)))
+
+(define-function emit/load-oop-local (base idx r1 r2 r3 -c-)
+  (let ((w1 (word-operand r1 idx -c-)))
+    (println "	"r2" = getelementptr %oop, %oop "base", %word "w1)
+    (println "	"r3" = load %oop, %oop "r2)))
+
+(define-function emit/store-i8-local (base idx val r1 r2 r3 r4 r5 -c-)
+  (let* ((w1 (word-operand r1 idx -c-))
+         (shit (small-alias-find (<LOCAL>-name val) *small-alias*))
+         (direct (and shit (equal (car (cdr shit)) "i8")))
+         (i8v (if direct (cdr (cdr shit))
+                 (do
+                   (println "	"r3" = ptrtoint %oop "val" to i8")
+                   r3))))
+    (println "	"r2" = getelementptr i8, %oop "base", %word "w1)
+    (println "	store i8 "i8v", %oop "r2)
+    (println "	"r4" = zext i8 "i8v" to %word")
+    (if (not (dead-oop? r5))
+        (println "	"r5" = inttoptr %word "r4" to %oop"))
+    (record-word-alias r5 r4)))
+
+(define-function emit/store-cell-local (base idx val r1 r2 -c-)
+  (let ((w1 (word-operand r1 idx -c-)))
+    (println "	"r2" = getelementptr i8, %oop "base", %word "w1)
+    (println "	store %oop "val", %oop "r2)))
+
+(define-function emit/store-oop-local (base idx val r1 r2 -c-)
+  (let ((w1 (word-operand r1 idx -c-)))
+    (println "	"r2" = getelementptr %oop, %oop "base", %word "w1)
+    (println "	store %oop "val", %oop "r2)))
+
 ;; args: baseptr, index
-(define-instruction LOAD-I8	(true 5 true)
-  ((LOCAL LOCAL)		(println "	"$reg1" = bitcast %oop "$1" to [0 x i8]*")
-				(println "	"$reg2" = ptrtoint %oop "$2" to %word")
-				(println "	"$reg3" = getelementptr [0 x i8], [0 x i8]* "$reg1", %word 0, %word "$reg2)
-				(println "	"$reg4" = load i8, i8* "$reg3)
-				(println "	"$reg5" = inttoptr i8 "$reg4" to %oop")))
+(define-instruction LOAD-I8	(true 4 true)
+  ((LOCAL LOCAL)		(emit/load-i8-local $1 $2 $reg1 $reg2 $reg3 $reg4 -c-)))
+
 ;; args: baseptr, byteindex
 (when-at-expand (feature memory-block)
- (define-instruction LOAD-CELL	(true 4 true)
-   ((LOCAL LOCAL)		(println "	"$reg1" = bitcast %oop "$1" to [0 x i8]*")
-				(println "	"$reg2" = ptrtoint %oop "$2" to %word")
-				(println "	"$reg3" = getelementptr [0 x i8], [0 x i8]* "$reg1", %word 0, %word "$reg2)
-				(println "	"$reg4" = load %oop, %oop* "$reg3))))
+  (define-instruction LOAD-CELL	(true 3 true)
+    ((LOCAL LOCAL)		(emit/load-cell-local $1 $2 $reg1 $reg2 $reg3 -c-))))
 
 ;; args: baseptr, cellindex
-(define-instruction LOAD-OOP	(true 4 true)
-  ((LOCAL LOCAL)		(println "	"$reg1" = bitcast %oop "$1" to [0 x %oop]*")
-				(println "	"$reg2" = ptrtoint %oop "$2" to %word")
-				(println "	"$reg3" = getelementptr [0 x %oop], [0 x %oop]* "$reg1", %word 0, %word "$reg2)
-				(println "	"$reg4" = load %oop, %oop* "$reg3))
-  ((LOCAL LITERAL)		(println "	"$reg1" = bitcast %oop "$1" to [0 x %oop]*")
-				(println "	"$reg2" = getelementptr [0 x %oop], [0 x %oop]* "$reg1", %word 0, %word "$2)
-				(println "	"$reg4" = load %oop, %oop* "$reg2)))
+(define-instruction LOAD-OOP	(true 3 true)
+  ((LOCAL LOCAL)		(emit/load-oop-local $1 $2 $reg1 $reg2 $reg3 -c-))
+  ((LOCAL LITERAL)		(println "	"$reg1" = getelementptr %oop, %oop "$1", %word "$2)
+				(println "	"$reg3" = load %oop, %oop "$1)))
 
 ;; args: baseptr, byteindex, value
-(define-instruction STORE-I8	(true 6 true)
-  ((LOCAL LOCAL LOCAL)		(println "	"$reg1" = bitcast %oop "$1" to [0 x i8]*")
-				(println "	"$reg2" = ptrtoint %oop "$2" to %word")
-				(println "	"$reg3" = getelementptr [0 x i8], [0 x i8]* "$reg1", %word 0, %word "$reg2)
-				(println "	"$reg4" = ptrtoint %oop "$3" to i8")
-				(println "	store i8 "$reg4", i8* "$reg3)
-				(println "	"$reg5" = zext i8 "$reg4" to %word")
-				(println "	"$reg6" = inttoptr %word "$reg5" to %oop")))
+(define-instruction STORE-I8	(true 5 true)
+  ((LOCAL LOCAL LOCAL)		(emit/store-i8-local $1 $2 $3 $reg1 $reg2 $reg3 $reg4 $reg5 -c-)))
 
 ;; args: baseptr, byteindex, value
 (when-at-expand (feature memory-block)
-  (define-instruction STORE-CELL	(true 4 true)
-   ((LOCAL LOCAL LOCAL)		(println "	"$reg1" = bitcast %oop "$1" to [0 x i8]*")
-				(println "	"$reg2" = ptrtoint %oop "$2" to %word")
-				(println "	"$reg3" = getelementptr [0 x i8], [0 x i8]* "$reg1", %word 0, %word "$reg2)
-				(println "	store %oop "$3", %oop* "$reg3)
-				(println "	"$reg4" = bitcast %oop "$3" to %oop"))))
+  (define-instruction STORE-CELL	(true 2 true)
+    ((LOCAL LOCAL LOCAL)	(emit/store-cell-local $1 $2 $3 $reg1 $reg2 -c-))))
 
 ;; args: baseptr, cellindex, value
-(define-instruction STORE-OOP	(true 4 true)
-  ((LOCAL LOCAL LOCAL)		(println "	"$reg1" = bitcast %oop "$1" to [0 x %oop]*")
-				(println "	"$reg2" = ptrtoint %oop "$2" to %word")
-				(println "	"$reg3" = getelementptr [0 x %oop], [0 x %oop]* "$reg1", %word 0, %word "$reg2)
-				(println "	store %oop "$3", %oop* "$reg3)
-				(println "	"$reg4" = bitcast %oop "$3" to %oop")))
+(define-instruction STORE-OOP	(true 2 true)
+  ((LOCAL LOCAL LOCAL)		(emit/store-oop-local $1 $2 $3 $reg1 $reg2 -c-)))
 
 ;;;
 ;;; Compiler
@@ -808,6 +973,11 @@
       (set (<compiler>-current-value -c-)
            (array-at (<instruction>-regs instr)
                      (- (<instruction>-n-regs instr) 1))))
+    ;; v0.0013: STORE-CELL/STORE-OOP return the stored value operand ($3)
+    (when (and (<instruction>-produces-output? instr)
+               (or (is <STORE-CELL> instr) (is <STORE-OOP> instr)))
+      (set (<compiler>-current-value -c-)
+           (car (cdr (cdr args)))))
     ;; 0534: 기본 블록 경계에서 리터럴 캐시 무효화 (다른 블록의 레지스터 재사용 금지)
     (when (or (is <DEFLABEL> instr) (is <BR> instr) (is <BRIF> instr) (is <RET> instr))
       (set (<llvm-compiler>-lit-cache -c-) ()))
@@ -1214,17 +1384,6 @@
 
 (define-function compile/or (expr -c-)
   (%compile/and-or 'or  expr -c-))
-
-(define-function %const-cond? (c)
-  ;; 0543: 인코딩된 조건식이 컴파일 시점 상수인가 (false 리터럴 또는 long 리터럴)
-  (or (not c) (long? c)))
-
-(define-function %const-cond-true? (c)
-  (if (not c) () (if (long? c) (> c 0) ())))
-
-(define-function %const-true? (v)
-  (if (not v) ()
-    (if (long? v) (> v 0) true)))
 
 (define-function %const-true? (v)
   (if (not v) ()

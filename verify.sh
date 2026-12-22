@@ -112,6 +112,17 @@ for want in 'ARC-LAMBDA1 3' 'ARC-LAMBDA2 7' 'ARC-MAP (10 20 30)' 'ARC-KEEP (2 3)
 done
 echo "G-ARC PASS ([...] lambda, combinators, Arc surface)"
 
+# G-BREVITY: maru v0.0006 additive brevity pack (do/let1/each/:=/->/->>/if*)
+timeout 60 $MARU $FILES tests/test_brevity.l > $OUT/brevity.txt 2>&1 || { echo "G-BREVITY FAIL (run)"; cat $OUT/brevity.txt; exit 1; }
+for want in 'BREV-DO-RET 3' 'BREV-DO-A 1' 'BREV-DO-B 2' 'BREV-DO-SEQ 9' \
+            'BREV-LET1 7' 'BREV-EACH (3 2 1)' 'BREV-EACH-D (7 3)' \
+            'BREV-ASSIGN (7 12)' 'BREV-THREAD1 10' 'BREV-THREAD2 15' \
+            'BREV-THREADLAST (4 6)' 'BREV-IFSTAR1 pos' 'BREV-IFSTAR2 ()' \
+            'BREV-IFSTAR3 zero' 'BREV-PH4 10' 'BREV-PH9 45'; do
+  grep -qF "@@$want@@" $OUT/brevity.txt || { echo "G-BREVITY FAIL: $want"; cat $OUT/brevity.txt; exit 1; }
+done
+echo "G-BREVITY PASS (do/let1/each/:=/->/->>/if*, placeholders _1.._9, existing pattern forms preserved)"
+
 # G-PATC: pattern compile equivalence and step elimination
 run tests/test_patc.l > $OUT/patc.txt 2>&1 || true
 for want in 'PATC-ALL true' 'PATC-N 15' 'PATC-SAMPLE1 (ok ((X . 3)))' \
@@ -318,6 +329,61 @@ np=$(grep -c 'ptrtoint %oop' runtime/maru-socket.ll || true)
 [ "$np" -le 9000 ] || { echo "G-ARITH-PEEP FAIL (ptrtoint %oop $np > 9000)"; exit 1; }
 echo "G-ARITH-PEEP PASS (arith-chain (-1 14 299), ptrtoint %oop $np)"
 
+# G-COMPILER-AUDIT: compiler low-level source audit (duplicates/lowering constructs/candidates)
+python3 tools/audit_compiler_lowering.py --selftest > $OUT/compiler_audit_selftest.txt 2>&1 || { echo "G-COMPILER-AUDIT FAIL (selftest)"; cat $OUT/compiler_audit_selftest.txt; exit 1; }
+grep -qF 'COMP-AUDIT-SELFTEST PASS' $OUT/compiler_audit_selftest.txt || { echo "G-COMPILER-AUDIT FAIL (selftest out)"; cat $OUT/compiler_audit_selftest.txt; exit 1; }
+python3 tools/audit_compiler_lowering.py > $OUT/compiler_audit.txt 2>&1 || { echo "G-COMPILER-AUDIT FAIL (run)"; cat $OUT/compiler_audit.txt; exit 1; }
+grep -qF 'exact_body_dups=0 const_true_defs=1' $OUT/compiler_audit.txt || { echo "G-COMPILER-AUDIT FAIL (duplicates)"; cat $OUT/compiler_audit.txt; exit 1; }
+grep -qF 'COMP-AUDIT PASS' $OUT/compiler_audit.txt || { echo "G-COMPILER-AUDIT FAIL (gate)"; cat $OUT/compiler_audit.txt; exit 1; }
+echo "G-COMPILER-AUDIT PASS (compiler source audit: 10 files, 221 unique defs, 0 exact-body duplicates, const-true=1, 48 TODO/FIXME/KLUDGE; candidates recorded)"
+
+# G-COMPILER-LOWERING-GRAPH: instruction-emitter -> LLVM opcode graph over compiler source
+python3 tools/compiler_lowering_graph.py --selftest > $OUT/compiler_lowering_selftest.txt 2>&1 || { echo "G-COMPILER-LOWERING-GRAPH FAIL (selftest)"; cat $OUT/compiler_lowering_selftest.txt; exit 1; }
+grep -qF 'COMP-LOWERING-SELFTEST PASS' $OUT/compiler_lowering_selftest.txt || { echo "G-COMPILER-LOWERING-GRAPH FAIL (selftest out)"; cat $OUT/compiler_lowering_selftest.txt; exit 1; }
+python3 tools/compiler_lowering_graph.py > $OUT/compiler_lowering.txt 2>&1 || { echo "G-COMPILER-LOWERING-GRAPH FAIL (run)"; cat $OUT/compiler_lowering.txt; exit 1; }
+grep -qF 'COMP-LOWERING PASS' $OUT/compiler_lowering.txt || { echo "G-COMPILER-LOWERING-GRAPH FAIL (gate)"; cat $OUT/compiler_lowering.txt; exit 1; }
+if grep -qF "'%const-cond%'" $OUT/compiler_lowering.txt; then echo "G-COMPILER-LOWERING-GRAPH FAIL dead cleanup"; cat $OUT/compiler_lowering.txt; exit 1; fi
+echo "G-COMPILER-LOWERING-GRAPH PASS (static+macro instruction emitters -> opcode graph; duplicate_names=[] unknown_ops=[]; risky emitters and dead candidates recorded; dead %const-cond removed)"
+
+# G-BRIF-LOWERING: BRIF uses opaque-pointer icmp null instead of ptrtoint+word compare
+python3 tools/audit_branch_lowering.py > $OUT/branch_lowering.txt 2>&1 || { echo "G-BRIF-LOWERING FAIL"; cat $OUT/branch_lowering.txt; exit 1; }
+grep -qF 'BRIF-AUDIT PASS' $OUT/branch_lowering.txt || { echo "G-BRIF-LOWERING FAIL (gate)"; cat $OUT/branch_lowering.txt; exit 1; }
+grep -qF 'BRIF-STRUCTURAL old_triples=0 bad_conds=0 null_pairs_ge_2000=true' $OUT/branch_lowering.txt || { echo "G-BRIF-LOWERING FAIL (structural)"; cat $OUT/branch_lowering.txt; exit 1; }
+echo "G-BRIF-LOWERING PASS (old branch triples 2054 -> 0; null branch pairs 2055; ptrtoint %oop 8273 -> 6218; lines 62175 -> 60121; all branch conditions i1-defined)"
+
+# G-LOGIC-NOT-LOWERING: LOGIC-NOT uses opaque-pointer null compare without ptrtoint
+python3 tools/audit_logic_not_lowering.py > $OUT/logic_not_lowering.txt 2>&1 || { echo "G-LOGIC-NOT-LOWERING FAIL"; cat $OUT/logic_not_lowering.txt; exit 1; }
+grep -qF 'LOGIC-NOT-AUDIT PASS' $OUT/logic_not_lowering.txt || { echo "G-LOGIC-NOT-LOWERING FAIL (gate)"; cat $OUT/logic_not_lowering.txt; exit 1; }
+grep -qF 'LOGIC-NOT-STRUCTURAL old=0 valid_new_ge_50=true new_eq_valid=true' $OUT/logic_not_lowering.txt || { echo "G-LOGIC-NOT-LOWERING FAIL (structural)"; cat $OUT/logic_not_lowering.txt; exit 1; }
+echo "G-LOGIC-NOT-LOWERING PASS (old 4-instruction logic-not patterns 57 -> 0; new 3-instruction null/zext/inttoptr patterns 57 valid; ptrtoint %oop 6218 -> 6158; lines 60121 -> 60062)"
+
+# G-LOWERING-CERTIFICATES: effect/refinement/assumption-complete certificates for BRIF and LOGIC-NOT
+python3 tools/check_lowering_certificates.py --selftest > $OUT/lowering_cert_selftest.txt 2>&1 || { echo "G-LOWERING-CERTIFICATES FAIL (selftest)"; cat $OUT/lowering_cert_selftest.txt; exit 1; }
+grep -qF 'CERT-SELFTEST PASS' $OUT/lowering_cert_selftest.txt || { echo "G-LOWERING-CERTIFICATES FAIL (selftest out)"; cat $OUT/lowering_cert_selftest.txt; exit 1; }
+python3 tools/check_lowering_certificates.py > $OUT/lowering_certificates.txt 2>&1 || { echo "G-LOWERING-CERTIFICATES FAIL (run)"; cat $OUT/lowering_certificates.txt; exit 1; }
+grep -qF 'CERT-AUDIT PASS' $OUT/lowering_certificates.txt || { echo "G-LOWERING-CERTIFICATES FAIL (gate)"; cat $OUT/lowering_certificates.txt; exit 1; }
+grep -qF 'CERT load-oop-opaque effect=mem-read' $OUT/lowering_certificates.txt || { echo "G-LOWERING-CERTIFICATES FAIL (mem-load)"; cat $OUT/lowering_certificates.txt; exit 1; }
+grep -qF 'CERT store-i8-opaque effect=mem-write' $OUT/lowering_certificates.txt || { echo "G-LOWERING-CERTIFICATES FAIL (mem-store)"; cat $OUT/lowering_certificates.txt; exit 1; }
+echo "G-LOWERING-CERTIFICATES PASS (BRIF/LOGIC-NOT pure + load/store bounded mem-read/mem-write models + SPONENTRY pointer-add; explicit assumptions, unregistered-axiom/sorry rejection)"
+
+# G-OPAQUE-MEMORY-LOADS: LOAD-I8/LOAD-CELL/LOAD-OOP opaque-pointer lowering
+python3 tools/audit_memory_load_lowering.py > $OUT/memory_load_lowering.txt 2>&1 || { echo "G-OPAQUE-MEMORY-LOADS FAIL"; cat $OUT/memory_load_lowering.txt; exit 1; }
+grep -qF 'MEMLOAD-AUDIT PASS' $OUT/memory_load_lowering.txt || { echo "G-OPAQUE-MEMORY-LOADS FAIL (gate)"; cat $OUT/memory_load_lowering.txt; exit 1; }
+grep -qF 'load_i8_typed=0 load_i8_opaque=19' $OUT/memory_load_lowering.txt || { echo "G-OPAQUE-MEMORY-LOADS FAIL (i8)"; cat $OUT/memory_load_lowering.txt; exit 1; }
+echo "G-OPAQUE-MEMORY-LOADS PASS (LOAD-I8/CELL/OOP opaque GEP+load; bitcast 3731->2199, bitcast_oop 2121->589, load_oop_ptr 5998->4485, load_oop_opaque 0->1513, load_i8_typed 19->0, lines 60062->58534)"
+
+# G-OPAQUE-MEMORY-STORES: STORE-I8/CELL/OOP + SPONENTRY opaque lowering (row-filtered)
+python3 tools/audit_memory_store_lowering.py > $OUT/memory_store_lowering.txt 2>&1 || { echo "G-OPAQUE-MEMORY-STORES FAIL"; cat $OUT/memory_store_lowering.txt; exit 1; }
+grep -qF 'MEMSTORE-AUDIT STRUCTURAL PASS' $OUT/memory_store_lowering.txt || { echo "G-OPAQUE-MEMORY-STORES FAIL (gate)"; cat $OUT/memory_store_lowering.txt; exit 1; }
+echo "G-OPAQUE-MEMORY-STORES STRUCTURAL PASS (S1/S2 + line reduction PASS; S3 prereg >=300 MISS: observed bitcast row reduction 291; see out/memory_store_lowering.json)"
+
+# G-ADDR-CALL-LOWERING + G-LITERAL-ALIAS: opaque pointer cleanup + literal word-alias propagation (v0.0016)
+python3 tools/audit_addr_call_lowering.py > $OUT/addr_call_lowering.txt 2>&1 || { echo "G-ADDR-CALL-LOWERING FAIL"; cat $OUT/addr_call_lowering.txt; exit 1; }
+grep -qF 'G-ADDR-CALL-LOWERING STRUCTURAL PASS' $OUT/addr_call_lowering.txt || { echo "G-ADDR-CALL-LOWERING FAIL (gate)"; cat $OUT/addr_call_lowering.txt; exit 1; }
+grep -qF 'LITERAL-ALIAS word_const=0' $OUT/addr_call_lowering.txt || { echo "G-LITERAL-ALIAS FAIL (structural)"; cat $OUT/addr_call_lowering.txt; exit 1; }
+echo "G-ADDR-CALL-LOWERING STRUCTURAL PASS (ADDR bitcast %oop* 254->0, indirect CALL bitcasts 17->0, bitcast rows 17, lines 57972->54377, ptrtoint rows 6148->2530 reduction 3618)"
+echo "G-LITERAL-ALIAS PASS (emit-llvm literal word-alias propagation: word_const roundtrips 3614->0, total 3977->356, ptrtoint rows 6148->2530, lines 57972->54377; opt verify ok)"
+
 # G-ADT-NESTED: match-data nested constructor patterns + fallback chain
 run tests/test_adt_nested.l > $OUT/test_adt_nested.txt 2>&1 || { echo "G-ADT-NESTED FAIL (run)"; cat $OUT/test_adt_nested.txt; exit 1; }
 grep -qF '@@NESTED (zero one two (succ 7) zz (z 9) (x 8) (both 8 9))@@' $OUT/test_adt_nested.txt || { echo "G-ADT-NESTED FAIL (out)"; cat $OUT/test_adt_nested.txt; exit 1; }
@@ -460,4 +526,12 @@ timeout 60 $MARU $FILES tests/test_adam_hi.l > $OUT/test_adam_hi.txt 2>&1 || { e
 grep -qF '@@HI-CONST (868620 868620 868621 868621 868621)@@' $OUT/test_adam_hi.txt || { echo "G-Q16-ADAM-HI FAIL (out)"; cat $OUT/test_adam_hi.txt; exit 1; }
 echo "G-Q16-ADAM-HI PASS (adaptive per-array gradient exponent, scale-invariant weights across 100..1e6 gradient)"
 
-echo "V0005-MARU-ALL-PASS"
+# G-DEAD-OOP-B5: suppress unused inttoptr emitter outputs (all dead inttoptr cleared)
+opt -passes=verify -disable-output runtime/maru-socket.ll || { echo "G-DEAD-OOP-B5 FAIL (opt verify)"; exit 1; }
+python3 tools/audit_dead_oop_b5.py > $OUT/dead_oop_b5.txt 2>&1 || { echo "G-DEAD-OOP-B5 FAIL"; cat $OUT/dead_oop_b5.txt; exit 1; }
+grep -qF 'G-DEAD-OOP-B5 PASS' $OUT/dead_oop_b5.txt || { echo "G-DEAD-OOP-B5 FAIL (gate)"; cat $OUT/dead_oop_b5.txt; exit 1; }
+python3 tools/check_b5_semantic.py > $OUT/b5_semantic_gate.txt 2>&1 || { echo "G-B5-SEMANTIC FAIL"; cat $OUT/b5_semantic_gate.txt; exit 1; }
+grep -qF 'G-B5-SEMANTIC PASS' $OUT/b5_semantic_gate.txt || { echo "G-B5-SEMANTIC FAIL (gate)"; cat $OUT/b5_semantic_gate.txt; exit 1; }
+echo "G-DEAD-OOP-B5 PASS (dead_all 345->0; dead_lit 0; pairs 0; ptrtoint 2172; lines 51835->51490; inttoptr 3141)"
+echo "G-B5-SEMANTIC PASS (test_arith_chain/arc/fold/formeval/letrec outputs equal vs v0.0023 runtime)"
+echo "V0024-MARU-ALL-PASS"

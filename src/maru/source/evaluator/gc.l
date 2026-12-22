@@ -85,7 +85,9 @@
 ;;; The GC's state
 ;;;
 (define gc/minimum-growth-unit	(* 50 1024))
-(define gc/allocations-until-gc	131072)
+(define gc/min-allocations-until-gc	131072)
+(define gc/adaptive-gc-factor		2)
+(define gc/allocations-until-gc	gc/min-allocations-until-gc)
 
 (define gc/objects-live         0)
 (define gc/bytes-used           0)
@@ -222,6 +224,10 @@
       (gc/mark-and-trace root)))
   (gc/debug (platform/diag-print "finished marking gc roots\n"))
   (gc/sweep)
+  (when (> gc/allocations-until-gc 1)
+    (set gc/allocations-until-gc
+         (max gc/min-allocations-until-gc
+              (* gc/adaptive-gc-factor gc/objects-live))))
   (set gc/alloc-count 0))
 
 (define-function gc/allocate (type requested-size)
