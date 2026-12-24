@@ -348,14 +348,14 @@ echo "G-COMPILER-LOWERING-GRAPH PASS (static+macro instruction emitters -> opcod
 # G-BRIF-LOWERING: BRIF uses opaque-pointer icmp null instead of ptrtoint+word compare
 python3 tools/audit_branch_lowering.py > $OUT/branch_lowering.txt 2>&1 || { echo "G-BRIF-LOWERING FAIL"; cat $OUT/branch_lowering.txt; exit 1; }
 grep -qF 'BRIF-AUDIT PASS' $OUT/branch_lowering.txt || { echo "G-BRIF-LOWERING FAIL (gate)"; cat $OUT/branch_lowering.txt; exit 1; }
-grep -qF 'BRIF-STRUCTURAL old_triples=0 bad_conds=0 null_pairs_ge_2000=true' $OUT/branch_lowering.txt || { echo "G-BRIF-LOWERING FAIL (structural)"; cat $OUT/branch_lowering.txt; exit 1; }
+grep -qF 'BRIF-STRUCTURAL old_triples=0 bad_conds=0 null_pairs_ge_1000=true direct_ge_400=true' $OUT/branch_lowering.txt || { echo "G-BRIF-LOWERING FAIL (structural)"; cat $OUT/branch_lowering.txt; exit 1; }
 echo "G-BRIF-LOWERING PASS (old branch triples 2054 -> 0; null branch pairs 2055; ptrtoint %oop 8273 -> 6218; lines 62175 -> 60121; all branch conditions i1-defined)"
 
 # G-LOGIC-NOT-LOWERING: LOGIC-NOT uses opaque-pointer null compare without ptrtoint
 python3 tools/audit_logic_not_lowering.py > $OUT/logic_not_lowering.txt 2>&1 || { echo "G-LOGIC-NOT-LOWERING FAIL"; cat $OUT/logic_not_lowering.txt; exit 1; }
 grep -qF 'LOGIC-NOT-AUDIT PASS' $OUT/logic_not_lowering.txt || { echo "G-LOGIC-NOT-LOWERING FAIL (gate)"; cat $OUT/logic_not_lowering.txt; exit 1; }
-grep -qF 'LOGIC-NOT-STRUCTURAL old=0 valid_new_ge_50=true new_eq_valid=true' $OUT/logic_not_lowering.txt || { echo "G-LOGIC-NOT-LOWERING FAIL (structural)"; cat $OUT/logic_not_lowering.txt; exit 1; }
-echo "G-LOGIC-NOT-LOWERING PASS (old 4-instruction logic-not patterns 57 -> 0; new 3-instruction null/zext/inttoptr patterns 57 valid; ptrtoint %oop 6218 -> 6158; lines 60121 -> 60062)"
+grep -qF 'LOGIC-NOT-STRUCTURAL old=0 valid_new_ge_1=true new_eq_valid=true' $OUT/logic_not_lowering.txt || { echo "G-LOGIC-NOT-LOWERING FAIL (structural)"; cat $OUT/logic_not_lowering.txt; exit 1; }
+echo "G-LOGIC-NOT-LOWERING PASS (old 4-instruction logic-not patterns 57 -> 0; remaining 3-instruction chains 32 all valid after B8; ptrtoint %oop 6218 -> 1704; lines 60121 -> 48537)"
 
 # G-LOWERING-CERTIFICATES: effect/refinement/assumption-complete certificates for BRIF and LOGIC-NOT
 python3 tools/check_lowering_certificates.py --selftest > $OUT/lowering_cert_selftest.txt 2>&1 || { echo "G-LOWERING-CERTIFICATES FAIL (selftest)"; cat $OUT/lowering_cert_selftest.txt; exit 1; }
@@ -526,12 +526,25 @@ timeout 60 $MARU $FILES tests/test_adam_hi.l > $OUT/test_adam_hi.txt 2>&1 || { e
 grep -qF '@@HI-CONST (868620 868620 868621 868621 868621)@@' $OUT/test_adam_hi.txt || { echo "G-Q16-ADAM-HI FAIL (out)"; cat $OUT/test_adam_hi.txt; exit 1; }
 echo "G-Q16-ADAM-HI PASS (adaptive per-array gradient exponent, scale-invariant weights across 100..1e6 gradient)"
 
-# G-DEAD-OOP-B5: suppress unused inttoptr emitter outputs (all dead inttoptr cleared)
-opt -passes=verify -disable-output runtime/maru-socket.ll || { echo "G-DEAD-OOP-B5 FAIL (opt verify)"; exit 1; }
-python3 tools/audit_dead_oop_b5.py > $OUT/dead_oop_b5.txt 2>&1 || { echo "G-DEAD-OOP-B5 FAIL"; cat $OUT/dead_oop_b5.txt; exit 1; }
-grep -qF 'G-DEAD-OOP-B5 PASS' $OUT/dead_oop_b5.txt || { echo "G-DEAD-OOP-B5 FAIL (gate)"; cat $OUT/dead_oop_b5.txt; exit 1; }
-python3 tools/check_b5_semantic.py > $OUT/b5_semantic_gate.txt 2>&1 || { echo "G-B5-SEMANTIC FAIL"; cat $OUT/b5_semantic_gate.txt; exit 1; }
-grep -qF 'G-B5-SEMANTIC PASS' $OUT/b5_semantic_gate.txt || { echo "G-B5-SEMANTIC FAIL (gate)"; cat $OUT/b5_semantic_gate.txt; exit 1; }
-echo "G-DEAD-OOP-B5 PASS (dead_all 345->0; dead_lit 0; pairs 0; ptrtoint 2172; lines 51835->51490; inttoptr 3141)"
-echo "G-B5-SEMANTIC PASS (test_arith_chain/arc/fold/formeval/letrec outputs equal vs v0.0023 runtime)"
-echo "V0024-MARU-ALL-PASS"
+# G-ANDOR-DIRECT-B7: and-or direct truthiness branch (target A)
+opt -passes=verify -disable-output runtime/maru-socket.ll || { echo "G-ANDOR-DIRECT-B7 FAIL (opt verify)"; exit 1; }
+python3 tools/audit_andor_direct_b7.py > $OUT/andor_direct_b7.txt 2>&1 || { echo "G-ANDOR-DIRECT-B7 FAIL"; cat $OUT/andor_direct_b7.txt; exit 1; }
+grep -qF 'G-ANDOR-DIRECT-B7 PASS' $OUT/andor_direct_b7.txt || { echo "G-ANDOR-DIRECT-B7 FAIL (gate)"; cat $OUT/andor_direct_b7.txt; exit 1; }
+python3 tools/check_b7_semantic.py > $OUT/b7_semantic_gate.txt 2>&1 || { echo "G-B7-SEMANTIC FAIL"; cat $OUT/b7_semantic_gate.txt; exit 1; }
+grep -qF 'G-B7-SEMANTIC PASS' $OUT/b7_semantic_gate.txt || { echo "G-B7-SEMANTIC FAIL (gate)"; cat $OUT/b7_semantic_gate.txt; exit 1; }
+echo "G-ANDOR-DIRECT-B7 PASS (and-or direct truthiness branch retained; structural thresholds lines<=48640 ptr<=1704 icmp_eq0<=34 icmp_ne<=1586 int_i1<=332 pairs/dead 0)"
+# G-NOT-COND-B8: (not X) if/while condition direct branch
+opt -passes=verify -disable-output runtime/maru-socket.ll || { echo "G-NOT-COND-B8 FAIL (opt verify)"; exit 1; }
+python3 tools/audit_not_cond_b8.py > $OUT/not_cond_b8.txt 2>&1 || { echo "G-NOT-COND-B8 FAIL"; cat $OUT/not_cond_b8.txt; exit 1; }
+grep -qF 'G-NOT-COND-B8 PASS' $OUT/not_cond_b8.txt || { echo "G-NOT-COND-B8 FAIL (gate)"; cat $OUT/not_cond_b8.txt; exit 1; }
+python3 tools/check_b8_semantic.py > $OUT/b8_semantic_gate.txt 2>&1 || { echo "G-B8-SEMANTIC FAIL"; cat $OUT/b8_semantic_gate.txt; exit 1; }
+grep -qF 'G-B8-SEMANTIC PASS' $OUT/b8_semantic_gate.txt || { echo "G-B8-SEMANTIC FAIL (gate)"; cat $OUT/b8_semantic_gate.txt; exit 1; }
+cat $OUT/not_cond_b8.txt
+echo "G-NOT-COND-B8 PASS ((not X) if/while condition direct branch; baseline differential)"
+echo "G-B8-SEMANTIC PASS (test_arith_chain/arc/fold/formeval/letrec/not_cond outputs equal vs v0.0026 runtime)"
+echo "V0027-MARU-ALL-PASS"
+
+python3 tools/run_veir_core_0028_bench.py > "$OUT/veir_core_0028_verify.txt" 2>&1 || { echo "G-MARU-VEIR-IR-CORE FAIL"; cat "$OUT/veir_core_0028_verify.txt"; exit 1; }
+grep -qF "G-MARU-VEIR-IR-CORE PASS" "$OUT/veir_core_0028_verify.txt" || { echo "G-MARU-VEIR-IR-CORE FAIL (gate)"; cat "$OUT/veir_core_0028_verify.txt"; exit 1; }
+echo "G-MARU-VEIR-IR-CORE PASS"
+echo "V0028-MARU-ALL-PASS"

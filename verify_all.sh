@@ -4,4 +4,4 @@ set -euo pipefail
 cd "$(dirname "$0")"
 echo "== Maru gates =="; bash verify.sh | tail -1
 echo "== self-host fixed point =="; bash tools/selfhost_fixedpoint.sh | tail -1
-echo "V0024-ALL-SUITES-PASS"
+echo "V0026-ALL-SUITES-PASS"

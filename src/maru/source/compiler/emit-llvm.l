@@ -181,7 +181,19 @@
 
 (define *word-alias* ())
 (define *small-alias* ())
+(define *bool-alias* ())
 (define *dead-oop-list* ())
+
+(define-function bool-alias-find (nm table)
+  (let ((cur table) (res ()))
+    (while (and (pair? cur) (not res))
+      (if (equal nm (car (car cur))) (set res (car cur)))
+      (set cur (cdr cur)))
+    res))
+
+(define-function record-bool-alias (outreg boolreg)
+  (set *bool-alias*
+       (cons (cons (<LOCAL>-name outreg) boolreg) *bool-alias*)))
 
 (define-function dead-oop? (reg)
   (let ((nm (if (local? reg) (<LOCAL>-name reg) reg)))
@@ -362,7 +374,7 @@
                           (if (member? tname (list (symbol->type-name 'EQ) (symbol->type-name 'LE)
                                                    (symbol->type-name 'LT) (symbol->type-name 'GE)
                                                    (symbol->type-name 'GT)))
-                              "small" "word"))
+                              "bool" "word"))
          ()))
       ((member? tname (list (symbol->type-name 'NEG) (symbol->type-name 'LOGIC-NOT)))
        (if (>= n 3) (list (array-at regs 2) "word") ()))
@@ -399,6 +411,8 @@
                           (symbol->type-name 'ASR)))
      (or (= idx 0) (= idx 1)))
     ((equal tname (symbol->type-name 'NEG)) (= idx 0))
+    ((equal tname (symbol->type-name 'BRIF))
+     (and (= idx 0) (equal kind "bool")))
     ((member? tname (list (symbol->type-name 'LOAD-I8)
                           (symbol->type-name 'LOAD-CELL)
                           (symbol->type-name 'LOAD-OOP)
@@ -446,6 +460,7 @@
   (mark-tail-calls (<compiler>-gen-buffer -c-))
   (set *word-alias* ())
   (set *small-alias* ())
+  (set *bool-alias* ())
   (let* ((buffer (<compiler>-gen-buffer -c-))
          (n (array-length buffer))
          (i 0))
@@ -814,8 +829,13 @@
   ((LABEL)			(println "	br label %"$1)))
 
 (define-instruction BRIF	(true 1 false)
-  ((LOCAL LABEL LABEL)		(println "	"$reg1" = icmp ne %oop "$1", null")
-				(println "	br i1 "$reg1", label %"$2", label %"$3)))
+  ((LOCAL LABEL LABEL)
+   (let ((hit (bool-alias-find (<LOCAL>-name $1) *bool-alias*)))
+     (if hit
+         (println "	br i1 " (cdr hit) ", label %"$2", label %"$3)
+       (do
+         (println "	"$reg1" = icmp ne %oop "$1", null")
+         (println "	br i1 "$reg1", label %"$2", label %"$3))))))
 
 (define-instruction PHI		(false 1 true)
   ((LOCAL LABEL LOCAL LABEL)
@@ -846,7 +866,8 @@
        (println "	"$reg3" = icmp " ,llvm-comparator " %word "w1", "w2)
        (if (not (dead-oop? $reg4))
            (println "	"$reg4" = inttoptr i1 "$reg3" to %oop"))
-       (record-small-alias $reg4 "i1" $reg3)))))
+       (record-small-alias $reg4 "i1" $reg3)
+       (record-bool-alias $reg4 $reg3)))))
 
 (define-cmp-instruction LT "slt")
 (define-cmp-instruction LE "sle")
@@ -1357,11 +1378,11 @@
                  (set stop true)
                (let ((lpred (<llvm-compiler>-last-label -c-))
                      (lcont (UNIQUE-LABEL)))
-                 (gen-literal -c- (target-value false))
-                 (gen EQ v)
+                 ;; target A: direct truthiness branch on v (false == null oop);
+                 ;; replaces false-literal + EQ + BRIF double-negation chain.
                  (if (equal op 'and)
-                     (gen BRIF lend lcont)
-                   (gen BRIF lcont lend))
+                     (gen BRIF lcont lend)
+                   (gen BRIF lend lcont))
                  (set entries (cons (cons v lpred) entries))
                  (gen DEFLABEL lcont)
                  (set args (cdr args))))))
@@ -1443,6 +1464,14 @@
          ())))
     (else ())))
 
+(define-function %not-form-arg (form)
+  ;; B8: detect (not X) unary special-operator condition.
+  (if (and (pair? form) (pair? (cdr form)) (not (pair? (cddr form))))
+      (let* ((op (car form))
+             (op-value (if (variable? op) (<variable>-value op) op)))
+        (if (equal op-value (eval-in-target 'not)) (car (cdr form)) ()))
+      ()))
+
 (define-function compile/if (expr -c-)
   (let ((ce (%const-eval (second expr))))
     (if ce
@@ -1454,11 +1483,16 @@
                 (list-do stmt else-prg
                   (comp stmt))
               (gen-literal -c- (target-value false)))))
-      (let ((ltrue	(UNIQUE-LABEL))
+      (let* ((ltrue	(UNIQUE-LABEL))
         (lfalse	(UNIQUE-LABEL))
-        (lend	(UNIQUE-LABEL)))
-    (comp (second expr))                ; condition
-    (gen BRIF ltrue lfalse)
+        (lend	(UNIQUE-LABEL))
+        (cond-expr (second expr))
+        (notarg (%not-form-arg cond-expr)))
+    ;; B8: (not X) condition branches on X with swapped targets, avoiding the
+    ;; LOGIC-NOT oop roundtrip and the BRIF null test.
+    (if notarg
+        (begin (comp notarg) (gen BRIF lfalse ltrue))
+      (begin (comp cond-expr) (gen BRIF ltrue lfalse)))
 
     ;; true
     (gen DEFLABEL ltrue)
@@ -1506,9 +1540,11 @@
     (gen BR l/cond)
 
     (gen DEFLABEL l/cond)
-    (comp (second expr))
-
-    (gen BRIF l/body l/done)
+    ;; B8: direct inverted branch for (not X) loop conditions.
+    (let ((notarg (%not-form-arg (second expr))))
+      (if notarg
+          (begin (comp notarg) (gen BRIF l/done l/body))
+        (begin (comp (second expr)) (gen BRIF l/body l/done))))
 
     (gen DEFLABEL l/done)))
 

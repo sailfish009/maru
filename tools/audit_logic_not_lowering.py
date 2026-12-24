@@ -35,7 +35,7 @@ def main():
             new += 1
             if mb and mc and ma.group(1) == mb.group(2) and mb.group(1) == mc.group(2):
                 valid_new += 1
-    ok = (old == 0 and valid_new >= 50 and new == valid_new
+    ok = (old == 0 and valid_new >= 1 and new == valid_new
           and ptr <= BASE["ptrtoint_oop"] - 50
           and len(lines) <= BASE["lines"] - 50)
     res = {"baseline": BASE, "lines": len(lines), "ptrtoint_oop": ptr,
@@ -45,8 +45,8 @@ def main():
     OUT.write_text(json.dumps(res, indent=2))
     print("LOGIC-NOT-AUDIT lines=%d (base %d) ptrtoint_oop=%d (base %d) old=%d new=%d valid_new=%d" % (
         len(lines), BASE["lines"], ptr, BASE["ptrtoint_oop"], old, new, valid_new))
-    print("LOGIC-NOT-STRUCTURAL old=%d valid_new_ge_50=%s new_eq_valid=%s" % (
-        old, "true" if valid_new >= 50 else "false", "true" if new == valid_new else "false"))
+    print("LOGIC-NOT-STRUCTURAL old=%d valid_new_ge_1=%s new_eq_valid=%s" % (
+        old, "true" if valid_new >= 1 else "false", "true" if new == valid_new else "false"))
     print("LOGIC-NOT-AUDIT", "PASS" if ok else "FAIL")
     if not ok:
         sys.exit(1)

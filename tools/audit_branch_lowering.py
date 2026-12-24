@@ -49,21 +49,25 @@ def main():
             cond = bm.group(1)
             if cond not in i1_defs or cond in ptr_defs:
                 bad_cond.append((i + 1, cond))
-    ok = (old == 0 and new >= 2000 and ptr <= BASELINE["ptrtoint_oop"] - 2000
+    direct = branch_count - new
+    ok = (old == 0 and new >= 1000 and direct >= 400
+          and ptr <= BASELINE["ptrtoint_oop"] - 2000
           and len(lines) < BASELINE["lines"] and len(bad_cond) == 0 and branch_count > 0)
     res = {
         "baseline": BASELINE,
         "lines": len(lines), "ptrtoint_oop": ptr,
         "old_branch_triples": old, "null_branch_pairs": new,
-        "branch_count": branch_count, "bad_branch_conditions": bad_cond[:10],
+        "branch_count": branch_count, "direct_i1_branches": direct,
+        "bad_branch_conditions": bad_cond[:10],
         "pass": ok,
     }
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text(json.dumps(res, indent=2))
     print("BRIF-AUDIT lines=%d (base %d) ptrtoint_oop=%d (base %d) old_triples=%d null_pairs=%d branches=%d bad_conds=%d" % (
         res["lines"], BASELINE["lines"], ptr, BASELINE["ptrtoint_oop"], old, new, branch_count, len(bad_cond)))
-    print("BRIF-STRUCTURAL old_triples=%d bad_conds=%d null_pairs_ge_2000=%s branches=%d" % (
-        old, len(bad_cond), "true" if new >= 2000 else "false", branch_count))
+    print("BRIF-STRUCTURAL old_triples=%d bad_conds=%d null_pairs_ge_1000=%s direct_ge_400=%s branches=%d" % (
+        old, len(bad_cond), "true" if new >= 1000 else "false",
+        "true" if direct >= 400 else "false", branch_count))
     print("BRIF-AUDIT", "PASS" if ok else "FAIL")
     if not ok:
         sys.exit(1)

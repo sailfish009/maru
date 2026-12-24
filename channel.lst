@@ -6,3 +6,4 @@ src/maru/source/sparse.l
 src/maru/source/nondet.l
 src/maru/source/checkpoint.l
 src/maru/source/dectree.l
+src/maru/source/veir-ir.l

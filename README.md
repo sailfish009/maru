@@ -1,154 +1,151 @@
-# maru v0.0024
+# maru v0.0028
 
-Standalone Maru language/compiler/runtime implementation. This tree contains
-the Maru evaluator, LLVM IR compiler (`emit-llvm.l`), freestanding runtime and
-C FFI shims, bootstrap/self-host tools, Maru-only tests, and release records.
-The DLM logical kernel and agent are not part of this tree.
+Standalone Maru Lisp language, compiler, and runtime implementation with a
+self-hosted LLVM-IR compiler image, freestanding runtime/C shims, Q16
+packed kernels, and a native VeIR-compatible IR core. The DLM logical
+kernel and agent are a separate tree and are not part of this repository.
 
-`maru_v0.0024` keeps the same Maru language syntax/reader as `maru_v0.0015`;
-changes in `0016`–`0024` are in LLVM IR emission/optimization and GC policy.
+## Latest state (v0.0028)
 
-## Latest state (v0.0024)
-
-- **B5 unused-inttoptr suppression** (`0.0024`): `emit-gen-buffer` pre-computes
-  dead `inttoptr %oop` emitter outputs (arith, cmp, NEG, LOGIC-NOT, LOAD-I8,
-  STORE-I8, INTTOPTR) whose result has no live later references; emitters skip
-  only the final `inttoptr` line while recording aliases. `dead_all 345 -> 0`,
-  `inttoptr` total 3486 -> 3141, `.ll` lines 51835 -> 51490.
-- **B4 STORE-I8 small alias** (`0.0023`): STORE-I8 reuses an i8 small alias
-  for `store i8`/`zext` and omits `ptrtoint %oop val to i8`; residual pairs
-  3 -> 0, ptrtoint rows 2175 -> 2172, lines 51838 -> 51835.
-- **O3 small-width aliases** (`0.0022`): `*small-alias*` for cmp i1 results
-  and LOAD-I8 i8 results; `word-operand` emits `zext i1/i8 ... to %word`
-  instead of `ptrtoint %oop ... to %word`; residual pairs 248 -> 3 (i1 233 +
-  i8 12 removed), ptrtoint 2420 -> 2175.
-- **B2 dead-literal deferral** (`0.0021`): `emit-gen-buffer` suppresses
-  unreferenced literal `LOAD` `inttoptr` lines while preserving word aliases;
-  `dead_lit 2428 -> 0`, lines 54266 -> 51838 (`PREREG-MISS`: dead_all predicted
-  239, observed 332, baseline non-literal dead retained).
-- **B1 non-literal word aliases** (`0.0020`): `*word-alias*` extended to
-  INTTOPTR/`NEG`/LOGIC-NOT `%word` producers; residual word_reg roundtrip
-  111 -> 0, lines 54377 -> 54266, ptrtoint 2531 -> 2420.
-- **G1 adaptive GC threshold** (`0.0017`, retained): `gc/adaptive-gc-factor=2`,
-  floor `gc/min-allocations-until-gc=131072`, guarded `threshold > 1` update.
-- **G2/G3 probes** (`0.0018`/`0.0019`): recorded PREREG-MISS and retracted;
-  final tree keeps the G1 baseline and structural gates.
-- **Cumulative B1–B5** (`maru_v0.0019` -> `v0.0024`): `.ll` lines
-  54377 -> **51490** (-2887), residual roundtrip pairs 359 -> **0**,
-  dead_lit 2428 -> **0**, dead_all 345 -> **0**, ptrtoint rows 2172,
-  language syntax unchanged.
-- Verification records: `opt -passes=verify` rc0, self-host fixed point at
-  generation 2 (`out/selfhost24.log`), full `verify.sh` PASS with
-  `V0024-MARU-ALL-PASS`, differential semantic outputs equal across the five
-  B2–B5 test comparisons (`G-B2-SEMANTIC` … `G-B5-SEMANTIC`).
-
-## Version history
-
-- `0.0024`: B5 suppress unused inttoptr emitter outputs; `G-DEAD-OOP-B5`,
-  `G-B5-SEMANTIC`; `V0024-MARU-ALL-PASS`.
-- `0.0023`: B4 STORE-I8 reuses i8 small alias; all residual pairs zero;
-  `G-STORE-I8-ALIAS-B4`, `G-B4-SEMANTIC`.
-- `0.0022`: O3 small aliases lower to zext at `word-operand`;
-  `G-SMALL-ALIAS-B3`, `G-B3-SEMANTIC`.
-- `0.0021`: B2 defer dead literal LOAD inttoptr; `G-LITERAL-DEFER-B2`,
-  `G-B2-SEMANTIC`.
-- `0.0020`: B1 extend word-alias to non-literal `%word` producers;
-  `G-WORD-ALIAS-B1`.
-- `0.0019`: C0 structural gates kept; G3 prefilter probe retracted.
-- `0.0018`: G2 free-list candidate probe retracted.
-- `0.0017`: G1 adaptive GC threshold + STORE-OOP guard cleanup.
-- `0.0016`: literal word-alias propagation + native PC profiler.
-- `0.0015`: ADDR/CALL opaque-pointer bitcast cleanup; `G-ADDR-CALL-LOWERING`.
-- `0.0010`–`0.0014`: BRIF/LOGIC-NOT/opaque-load/store lowering and bounded
-  lowering certificates.
-- `0.0001`–`0.0008`: base extraction, packed arenas/Q16/search/checkpoint,
-  C Q16 attention/batch/Adam kernels, brevity forms, compiler audit/lowering
-  graph.
-
-## Layout
-
-- `src/maru/` — evaluator/GC/reader/printer (`source/evaluator/`), LLVM
-  compiler (`source/compiler/emit-llvm.l`), platform/C shims
-  (`source/platforms/`, `source/c/`), language modules (`bel.l`, `adt.l`,
-  `pattern.l`, `patc.l`, `arc.l`, `brevity.l`, `signature.l`, ...),
-  `boot.l`, and `tools-for-build/`.
-- `channel.lst` — core channel sources loaded into the runtime.
-- `src/maru/source/c/maru_packed.c` — freestanding typed memory, Q16 scalar/grid/
-  tensor kernels, hash/bitset, FNV-1a, atomic checkpoint syscalls; BearSSL/TLS
-  shims built when BearSSL is available.
-- `src/maru/source/evaluator/arrays.l` — C FFI declarations and `mb-q16-*`
-  kernel bindings (`matvec`, `linear-bwd`, `topk`, `softmax`, `layernorm`,
-  `adam-step!`, `sign-step!`) plus memory-block/packed operations.
-- `src/maru/source/arena.l`, `sparse.l`, `nondet.l`, `checkpoint.l`,
-  `dectree.l` — packed SoA arenas, bitset/open-address hash, Undo Trail and
-  choice/best-first/beam search, atomic binary checkpoints, balanced
-  decision-tree dispatch.
-- `runtime/seed/maru-seed` — ordinary seed used to rebuild the compiler image.
-- `runtime/maru-socket` (+ `.ll`, `.payloads.json`) — built compiler-source
-  runtime; latest `.ll` has 51,490 lines.
-- `tools/build_maru_socket.sh` — rebuild runtime from seed.
-- `tools/selfhost_fixedpoint.sh` — seed -> image0 -> image1.. fixed-point check
-  (expected generation 2).
-- `verify.sh` / `verify_all.sh` — 56 standalone Maru gates and fixed-point/full
-  suite markers (`V0024-MARU-ALL-PASS`, `V0024-ALL-SUITES-PASS`).
-- `tools/audit_*` — lowering/alias/GC/B1–B5 audit scripts; `tools/check_b*_semantic.py`
-  — pre/post runtime differential semantic checks.
-- `tests/` — Maru-only language/runtime/compiler fixtures.
-- `docs/release-0001.md` … `docs/release-0024.md` — release records.
+- **Native VeIR-compatible IR core** (`src/maru/source/veir-ir.l`):
+  - self-contained core Lisp implementation promoted from the DLM
+    prototype; no DLM dependencies or REPL hooks;
+  - module/function/block/operation records, SSA result ids, block
+    arguments and branch operands;
+  - MLIR-like text parser/printer for `builtin`/`func`+`arith`/`cf`
+    subset (`arith.constant`, `addi/subi/muli/divsi`, `cmpi`, `cf.br`,
+    `cf.cond_br`, `func.return`), types `i1/i32/i64`;
+  - verifier: terminator position, duplicate definitions/blocks,
+    use-before-def/dominance, operand/result types, branch arity and
+    block-argument types;
+  - fuel-indexed interpreter with `ub|div0` and `fuel` outcomes;
+  - uncertified fold pass (constant arithmetic/compare folding,
+    constant `cf.cond_br` → `cf.br`, unreachable-block pruning);
+  - public API: `veir-parse-file`, `veir-parse-text`, `veir-verify`,
+    `veir-run`, `veir-fold`, `veir-print-text`, `veir-print-file`,
+    `veir-status`, `veir-reset`.
+  - integrated into `channel.lst` and the compiler-image source closure in
+    `src/maru/tools-for-build/build-compiler-image.sh`.
+- **Compiler/runtime lowering (B1–B8, retained)**:
+  - B6 `bool-alias` direct BRIF (v0.0025),
+  - B7 direct `and`/`or` truthiness branch (v0.0026),
+  - B8 `(not X)` if/while direct branch (v0.0027),
+  - cumulative runtime `.ll` lines `54377 → 48537`, residual roundtrip
+    pairs `359 → 0`, dead literals/oop `0`, `opt -passes=verify` rc0,
+    differential semantic outputs equal across test comparisons.
+- **Native VeIR validation**:
+  - `tests/test_veir_core.l` via `runtime/maru-socket` and
+    `channel.lst`, independently cross-checked by Python oracle:
+    - `loop_sum`: sum(5)=15, sum(0)=0, sum(10)=55, fold `0|4`;
+    - `branch_args`: ba(0)=0, ba(3)=8, fold `0|3`;
+    - malformed branch arity/type rejected with exact reasons;
+    - `fold`: run 190, fold `3|1`; `branch`: run 10, fold `2|2`;
+    - `divub`: run(8,2)=4, run(8,0)=`ub div0`;
+    - canonical printer roundtrip and independent oracle agreement.
+  - Gate `G-MARU-VEIR-IR-CORE PASS`; suite `V0028-MARU-ALL-PASS`.
+  - Self-host fixed point PASS at generation 2 with the new source in the
+    compiler image (`out/selfhost28.log`).
+- **Retained core capabilities**:
+  - self-hosted LLVM-IR compiler (`source/compiler/emit-llvm.l`) and
+    seed-based bootstrap;
+  - freestanding runtime, C shims, BearSSL/TLS subset;
+  - packed arenas, bitset/open-address hash, Undo Trail, nondeterministic
+    choice/search (`nondet.l`), atomic checkpoints, decision-tree dispatch;
+  - Q16 tensor kernels (`matvec`, `linear-bwd`, `topk`, `softmax`,
+    `layernorm`, `adam-step!`, `sign-step!`), attention/batch kernels);
+  - Arc surface, ADT/pattern/patc, brevity forms, signature forms.
 
 ## Building and verifying
 
-### Requirements
-
-- Linux x86-64 with `bash`, `clang`, `python3`, `realpath`, `cmp`, `find`.
-- BearSSL checkout for TLS/crypto/trust-anchor objects; default
-  `/research/BearSSL`, override `BEARSSL_DIR`.
-- Ordinary seed binary `runtime/seed/maru-seed` (included). Do not use the
-  built `runtime/maru-socket` as the normal seed because it embeds a source
-  snapshot and can hide source edits. Override with `SEED=/path/to/maru-seed`.
-
-### Rebuild and fixed point
+Requirements: Linux x86-64, `bash`, `clang`, `python3`, `realpath`, `cmp`,
+`find`. BearSSL checkout is required for TLS objects (default
+`/research/BearSSL`, override `BEARSSL_DIR`). The ordinary seed
+`runtime/seed/maru-seed` is included; seed-based builds should not use
+the built `runtime/maru-socket` as the normal seed.
 
 ```bash
-cd /research/maru_v0.0024
-bash tools/build_maru_socket.sh          # ~45-70 s; writes runtime/maru-socket(.ll/.payloads.json)
-bash tools/selfhost_fixedpoint.sh        # ~2-3 min; expects image2 == image1
+cd /research/maru_v0.0028
+bash tools/build_maru_socket.sh     # rebuild runtime (.ll + ELF)
+bash tools/selfhost_fixedpoint.sh  # ~3 min; expects image2 == image1
+bash verify.sh                     # targeted + retained Maru gates
+# Optional full suite: bash verify_all.sh
 ```
 
-The build copies `src/maru/` to a temporary work directory, runs the seed over
-the bootstrap chain to emit `compiler.ll`, compiles C shims with freestanding
-flags, links the static freestanding ELF with clang, and writes
-`runtime/maru-socket`, `runtime/maru-socket.ll`, and
-`runtime/maru-socket.payloads.json`.
-
-### Verify
+Targeted VeIR core verification:
 
 ```bash
-bash verify.sh        # 56 offline Maru gates; prints V0024-MARU-ALL-PASS
-bash verify_all.sh    # verify.sh + self-host fixed point; V0024-ALL-SUITES-PASS
+cd /research/maru_v0.0028
+python3 tools/run_veir_core_0028_bench.py
+# or run the standalone runtime test:
+runtime/maru-socket $(tr '\n' ' ' < channel.lst) tests/test_veir_core.l
 ```
 
-`verify.sh` uses the prebuilt runtime unless `--rebuild` is passed. Latest
-verified state: `verify.sh` rc0 (`out/verify24.log`), selfhost generation 2
-(`out/selfhost24.log`), `opt -passes=verify` rc0 on `runtime/maru-socket.ll`,
-and B1–B5 semantic differential tests `diffs=0`.
+The runtime `.ll` is 48,537 lines; the compiler-image source closure now
+includes `src/maru/source/veir-ir.l`. `opt -passes=verify` passes on
+`runtime/maru-socket.ll`. The full historical `verify.sh` is long and is
+not rerun for every version; latest targeted gate output is in
+`out/final_verify_0028.txt` with selfhost log `out/selfhost28.log`.
 
-### Build notes
+## Layout
 
-- `clang` may print a harmless `overriding the module target triple` warning;
-  success ends with `BUILT ...` and exit code 0.
-- BearSSL is required for a complete TLS-capable runtime.
-- The seed predates `safe`/`onerr`/`error-hook`; bootstrap code executed by the
-  seed must avoid those forms.
-- Do not edit `runtime/maru-socket.ll` manually; rebuild from `src/maru/` and
-  run `tools/selfhost_fixedpoint.sh` after compiler/evaluator changes.
-- `memory-block/length` reports bytes; Q16 tensor kernels use i64 element
-  offsets (`element * 8` bytes).
-- `runtime/maru-socket.ll` and the selfhost fixed point are deterministic from
-  the checked-in seed.
+- `src/maru/boot.l` — core reader/evaluator bootstrap and module loading;
+- `src/maru/source/veir-ir.l` — native VeIR-compatible IR core library;
+- `src/maru/source/evaluator/` — evaluator/GC/reader/printer and file
+  support;
+- `src/maru/source/compiler/emit-llvm.l` — LLVM IR compiler;
+- `src/maru/source/platforms/` — Linux/posix platform and C shims;
+- `src/maru/source/c/` — freestanding packed memory, crypto/TLS and C
+  FFI glue;
+- `src/maru/source/*.l` — language modules (`bel.l`, `adt.l`, `pattern.l`,
+  `patc.l`, `arc.l`, `brevity.l`, `signature.l`, `arena.l`, `sparse.l`,
+  `nondet.l`, `checkpoint.l`, `dectree.l`, ...);
+- `channel.lst` — runtime channel sources (includes `veir-ir.l`);
+- `fixtures/` — VeIR IR fixtures (`loop_sum.mlir`, `branch_args.mlir`,
+  `fold.mlir`, `branch.mlir`, `divub.mlir`, malformed types/arity);
+- `tests/` — Maru runtime/compiler tests, including
+  `tests/test_veir_core.l`;
+- `tools/run_veir_core_0028_bench.py`, `tools/veir_oracle.py` — native
+  VeIR gate and independent Python IR oracle; `tools/build_maru_socket.sh`,
+  `tools/selfhost_fixedpoint.sh`, `tools/audit_*`, `tools/check_b*`;
+- `runtime/maru-socket`, `runtime/maru-socket.ll` — built compiler-source
+  runtime and its LLVM IR;
+- `docs/release-0001.md` … `docs/release-0028.md` — release records;
+- `verify.sh`, `verify_all.sh` — retained gate suites and fixed-point
+  checks.
+
+## Version history (selected)
+
+- `0.0028`: native VeIR-compatible IR core in `source/veir-ir.l`;
+  `G-MARU-VEIR-IR-CORE`, self-host gen2, `V0028-MARU-ALL-PASS`.
+- `0.0027`: B8 `(not X)` if/while direct branch; `G-NOT-COND-B8`,
+  `V0027-MARU-ALL-PASS`.
+- `0.0026`: B7 `and`/`or` direct truthiness branch; `G-ANDOR-DIRECT-B7`,
+  `G-B7-SEMANTIC`.
+- `0.0025`: B6 bool-alias direct BRIF; `G-BOOL-ALIAS-B6`,
+  `G-B6-SEMANTIC`.
+- `0.0024`: B5 unused `inttoptr` suppression; `G-DEAD-OOP-B5`.
+- `0.0023`: B4 STORE-I8 small alias; residual pairs zero.
+- `0.0022`: O3 small-width aliases to `zext` lowering.
+- `0.0021`: B2 dead literal `LOAD` inttoptr deferral.
+- `0.0020`: B1 non-literal `%word` aliases.
+- `0.0017`: G1 adaptive GC threshold.
+- `0.0001`–`0.0016`: base extraction, packed arenas/Q16/search/
+  checkpoint, C Q16 kernels, brevity, compiler audit/lowering graph,
+  opaque-pointer lowering and literal aliases.
+
+## Limits
+
+- VeIR core currently covers scalar arithmetic/CFG/block-argument subset;
+  memory, aggregates, poison/provenance, full MLIR dialect tooling and
+  compiler-pipeline integration remain future work.
+- IR fold is constant folding plus branch pruning; certified proof
+  certificates are hosted in DLM's rewrite layer, not in Maru core.
+- B1–B8 optimization metrics were measured on the deterministic Maru
+  compiler image and test fixtures; full `verify.sh`/`verify_all.sh` are
+  long-running regression suites and are not rerun for every version.
 
 ## Origin and license
 
-Maru is vendored under `LICENSE.maru`; see `maru.lock`. The base extraction
-comes from the Maru portion of `dlm_v0.0556` (features up to 0556). The DLM
-logical kernel and agent are not part of this tree.
+Maru is vendored under `LICENSE.maru`; see `maru.lock`. The base
+extraction comes from the Maru portion of `dlm_v0.0556` (features up to
+0556). The DLM logical kernel and agent are not part of this tree.

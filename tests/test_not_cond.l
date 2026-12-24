@@ -1,0 +1,11 @@
+;;; 0560 B8: (not X) condition direct branch semantics.
+(define-function nc-if (x) (if (not (= x 1)) 10 20))
+(define-function nc-loop (n acc)
+  (while (not (= n 0))
+    (set acc (+ acc n))
+    (set n (- n 1)))
+  acc)
+(define-function nc-and (a b) (and (not (= a 0)) (not (= b 0))))
+(emit "NC-IF" (list (nc-if 1) (nc-if 2)))
+(emit "NC-LOOP" (nc-loop 5 0))
+(emit "NC-AND" (list (nc-and 0 1) (nc-and 1 0) (nc-and 2 3)))
