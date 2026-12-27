@@ -1,2 +1,0 @@
-sock-open yes
-sock-recv1 yes

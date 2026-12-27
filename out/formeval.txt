@@ -1,4 +1,0 @@
-@@FM-EVAL <expr dynfn (x.2+0)>@@
-@@FM-CALL 6@@
-@@FM-FORMDEF yes@@
-@@FM-MACROVAL no@@

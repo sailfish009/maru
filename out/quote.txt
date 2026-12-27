@@ -1,2 +1,0 @@
-@@Q-DEF yes@@
-@@Q-RES ok@@

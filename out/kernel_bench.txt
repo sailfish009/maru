@@ -1,1 +1,0 @@
-KERNEL-BENCH base_ms=107.0 c_ms=0.31 interp_ms=203.51 speedup=653.1x

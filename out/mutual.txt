@@ -1,4 +1,0 @@
-@@MR-E true@@
-@@MR-O true@@
-@@MR-F ()@@
-@@FWD 42@@

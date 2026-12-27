@@ -40010,22 +40010,34 @@ L3:
 @m_ostr1873 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr1872 to ptr) }}
 @m_cstr1874 = private unnamed_addr constant [24014 x i8] c";;; -*- mode: lisp; coding: us-ascii -*-\0A\0A;;;\0A;;; types\0A;;;\0A;;;\0A;;; type-id-of: returns the type-id that the target VM is working with,\0A;;; i.e. the \22level-shifted name\22 of the type (an integer).\0A;;;\0A;;; type-of: returns a maru record holding the metadata for that type\0A;;; (i.e. its name, type-id, etc).\0A;;;\0A;;; the <foo> global definitions are also holding full maru type objects.\0A\0A(define-form is (type obj)\0A  ;; TODO use subtype? because this ignores inheritance\0A  `(= ,type (type-of ,obj)))\0A\0A(assert (not (= 'not-yet-bootstrapped type-of)))\0A\0A(define type-id-of type-of) ; we will replace type-of later\0A(define type-of 'not-yet-bootstrapped)\0A\0A(define %first-type-id\09\091) ; i.e. the first allocated type will be 1 (so that we can assert for non-zero type in the gc)\0A(define %last-type-id\09\09(- %first-type-id 1))\0A(define %types\09\09\09(array 16))\0A\0A(define-form types-do (var . body)\0A  `(for (__i__ %first-type-id %last-type-id)\0A     (let ((,var (array-at %types __i__)))\0A       ,@body)))\0A\0A(if-at-expand bootstrapping?\0A    (let ()\0A      ;; integrate with the host vm's type machinery to instantiate slave objects\0A      ;; in the framework of the host while we are being bootstrapped.\0A      (define-function allocate-type-id ()\0A        (eval-in-host '(allocate-type-id)))\0A\0A      (define-function allocate-type-id/slave ()\0A        (incr %last-type-id))\0A\0A      (define %type-id-map/host->slave (array 16)))\0A\0A  (define-function allocate-type-id ()\0A    (incr %last-type-id)))\0A\0A(define-function %make-accessor-forms (type-name slot-names slot-index raw-slot-access?)\0A  (when slot-names\0A    (cons (let* ((slot-name (car slot-names))\0A                 (accessor-name (concat-symbol type-name (concat-symbol '- slot-name))))\0A            (if raw-slot-access?\0A                `(define-form ,accessor-name (obj)\0A                   (list 'oop-at obj ,slot-index))\0A              `(define-form ,accessor-name (obj)\0A                 (list 'slot-value ',type-name ',slot-name obj))))\0A          (%make-accessor-forms type-name (cdr slot-names) (+ 1 slot-index) raw-slot-access?))))\0A\0A(define <type>)\0A(define <record>)\0A\0A(if-at-expand bootstrapping?\0A    (let ()\0A      ;; if we want to e.g. use the host's multimethods on the slave's types\0A      ;; (for example in the compiler) while we are being bootstrapped, then\0A      ;; we need to \22bind\22 the slave's <type> and <record> to their\0A      ;; respective versions in the host.\0A      (define type-id-of-<type>\09\09(eval-in-host '(<type>-id <type>)))\0A      (define type-id-of-<record>\09(eval-in-host '(<type>-id <record>)))\0A      (define slots-of-<type>\09\09(eval-in-host '(<record>-direct-slots <type>)))\0A      (define slots-of-<record>\09\09(eval-in-host '(<record>-direct-slots <record>))))\0A\0A  (define type-id-of-<type>\09\09(allocate-type-id))\0A  (define type-id-of-<record>\09\09(allocate-type-id))\0A  (define slots-of-<type>\09\09'(id name))\0A  (define slots-of-<record>\09\09'(super direct-slots effective-slots)))\0A\0A;; define temporary, non-typechecking accessors for <type> and <record>\0A(eval `(let ()\0A         ,@(%make-accessor-forms\09'<type>\09\09slots-of-<type>\09\090\09\09\09\09true)\0A         ,@(%make-accessor-forms\09'<record>\09slots-of-<record>\09(list-length slots-of-<type>)\09true)))\0A\0A(assert <type>-name)\0A\0A(if-at-expand bootstrapping?\0A;;;\0A;;; bootstrap is happening, i.e. <type> and <record> is mapped into the slave from the host in early.l\0A;;;\0A    (let ()\0A      (set <type>\09\09(eval-in-host '<type>))\0A      (set <record>\09\09(eval-in-host '<record>))\0A\0A      (let ((slave-id (allocate-type-id/slave)))\0A        (set (array-at %type-id-map/host->slave (<type>-id <type>)) slave-id)\0A        (set (array-at %types slave-id) <type>))\0A\0A      (let ((slave-id (allocate-type-id/slave)))\0A        (set (array-at %type-id-map/host->slave (<type>-id <record>)) slave-id)\0A        (set (array-at %types slave-id) <record>))\0A\0A      (define-function <type>-slave-id (type)\0A        (let* ((type-id  (<type>-id type))\0A               (slave-id (array-at %type-id-map/host->slave type-id)))\0A          (assert slave-id \22no host->slave mapping exists for host type-id: \22 type-id \22?!\22)\0A          slave-id))\0A\0A      (define-function register-type (type)\0A        ;; while bootstrapping we instantiate types in the host (so that we can use e.g. method dispatch),\0A        ;; and keep an additional host-id->slave-id map.\0A        (let ((slave-id\09(allocate-type-id/slave))\0A              (host-id\09(<type>-id type)))\0A          (verbosity 3 (warn \22register-type: \22type\22, \22host-id\22 -> \22slave-id\22\5Cn\22))\0A          (set (array-at %type-id-map/host->slave host-id) slave-id)\0A          (set (array-at %types slave-id) type)\0A          (eval-in-host `(register-type ',type))))\0A\0A      (define-function type-object-for-id (host-id)\0A        (or (array-at %types (let ((slave-id (array-at %type-id-map/host->slave host-id)))\0A                               ;; we could make this smarter and only do the remap when there's an entry...\0A                               ;; but do we want to? wouldn't that hide some nasty bugs?\0A                               (assert slave-id \22type-object-for-id: no host->slave mapping exists for host type-id: \22host-id\22, type: \22(array-at %types host-id))\0A                               slave-id))\0A            (error \22type-object-for-id has failed for type id \22host-id\22, known types are: \22%types))))\0A;;;\0A;;; we are not being bootstrapped, therefore we need to instantiate <type> and <record> ourselves\0A;;;\0A  (define-function register-type (type)\0A    (set (array-at %types (<type>-id type)) type))\0A\0A  (define-function type-object-for-id (type-id)\0A    (or (array-at %types type-id)\0A        (error \22type-object-for-id has failed for type id \22type-id\22, known types are: \22%types)))\0A\0A  (define-function %bootstrap-type (type-name type-id type-type-id slot-count)\0A    (let ((type-obj (allocate type-type-id slot-count)))\0A      (set (<type>-id\09type-obj)\09type-id)\0A      (set (<type>-name\09type-obj)\09type-name)\0A      (register-type type-obj)\0A      type-obj))\0A\0A  (define-function %bootstrap-record (type-name type-id super direct-slots)\0A    (let ((type-obj (%bootstrap-type type-name type-id type-id-of-<record> (+ (list-length slots-of-<type>)\0A                                                                              (list-length slots-of-<record>)))))\0A      (set (<record>-super\09\09type-obj)\09\09super)\0A      (set (<record>-direct-slots\09type-obj)\09\09direct-slots)\0A      (set (<record>-effective-slots\09type-obj)\09\09'not-yet-bootstrapped)\0A      type-obj))\0A\0A  (set <type>\09(%bootstrap-record '<type>\09\09type-id-of-<type>\09()\09slots-of-<type>))\0A  (set <record>\09(%bootstrap-record '<record>\09\09type-id-of-<record>\09<type>\09slots-of-<record>)))\0A\0A(assert (and <type> <record>))\0A(assert (= (<type>-id <type>) %first-type-id))\0A(assert (= (<type>-id <record>) (+ %first-type-id 1)))\0A\0A(assert (= (type-object-for-id (<type>-id <type>)) <type>))\0A(assert (= (type-object-for-id (<type>-id <record>)) <record>))\0A\0A(verbosity 2\0A  (warn \22<type> is instantiated: \22\09<type>\09\09\22, id: \22\09(<type>-id <type>)\22\5Cn\22)\0A  (warn \22<record> is instantiated: \22\09<record>\09\22, id: \22\09(<type>-id <record>)\22\5Cn\22))\0A\0A(assert (= 'not-yet-bootstrapped type-of))\0A\0A(define-function type-of (obj)\0A  (type-object-for-id (type-id-of obj)))\0A\0A(assert (not (= 'not-yet-bootstrapped type-of)))\0A(assert (= (type-of <type>) <record>))\0A(assert (= (type-of <record>) <record>))\0A\0A(define-function name-of-type (type)\0A  (<type>-name type))\0A\0A(define-function type-name-of (obj)\0A  (name-of-type (type-of obj)))\0A\0A(define subtype?) ; forward\0A\0A(define-function record-inherits-from? (type super)\0A  (and type\0A       (or (= type super)\0A           (and (subtype? (type-of type) <record>)\0A                (record-inherits-from? (<record>-super type) super)))))\0A\0A(define-function subtype? (subtype supertype)\0A  (assert (and subtype supertype))\0A  (or (= subtype supertype)\0A      (record-inherits-from? subtype supertype)))\0A\0A(assert (subtype? (type-of <type>) <record>))\0A(assert (subtype? <record> <type>))\0A(assert (not (subtype? <type> <record>)))\0A\0A(define-function sanity-check-record-slots (record slots)\0A  (let ((f slots))\0A    (while (pair? f)\0A      (unless (symbol? (car f))\0A        (error \22slot is not symbol?: \22(car f)))\0A      (when (member? (car f) (cdr f))\0A        (error \22slot '\22(car f)\22' multiply-defined in record: \22record\22 \22slots))\0A      (set f (cdr f)))))\0A\0A(define-function %record/compute-effective-slots (type)\0A  (and type\0A       (subtype? (type-of type) <record>)\0A       (concat-list (%record/compute-effective-slots (<record>-super type))\0A                    (<record>-direct-slots type))))\0A\0A(define-function record/compute-effective-slots (type)\0A  ;;(print \22record/compute-effective-slots for type \22 (<type>-name type) \22 of type \22 (<type>-name (type-of type)) \22 ?= <record>\22 (= type <record>) \22\5Cn\22) ; TODO delme\0A  (assert (subtype? (type-of type) <record>) \22record/compute-effective-slots called with a non-record type \22 type)\0A  (let ((slots (%record/compute-effective-slots type)))\0A    (sanity-check-record-slots type slots)\0A    slots))\0A\0A(when-at-expand (not bootstrapping?)\0A  (set (<record>-effective-slots <type>)\09(record/compute-effective-slots <type>))\0A  (set (<record>-effective-slots <record>)\09(record/compute-effective-slots <record>)))\0A\0A(assert (equal slots-of-<type> (<record>-effective-slots <type>)))\0A(assert (equal (concat-list slots-of-<type> slots-of-<record>) (<record>-effective-slots <record>)))\0A\0A(define-function record/effective-slot-count (type)\0A  (list-length (<record>-effective-slots type)))\0A\0A(define-function record/slot-index (type slot-name)\0A  (assert (is <record> type))\0A  (let ((i 0)\0A        (list (<record>-effective-slots type)))\0A    (while (and (pair? list)\0A                (not (= slot-name (car list))))\0A      (set list (cdr list))\0A      (incr i))\0A    (or (and (pair? list)\0A             i)\0A        (error \22record-slot-index has failed for type \22type\22, slot-name \22slot-name))))\0A\0A;; now that <type> and <record> is instantiated, we can implement type checking in the accessors.\0A;; let's also redefine the basic accessors that we have defined earlier.\0A(define-function %accessor-typecheck (expected-type-id slot-name object)\0A  (unless (= (type-id-of object) expected-type-id)\0A    (let ((expected-type (type-object-for-id expected-type-id))\0A          (actual-type (type-of object)))\0A      (unless (subtype? actual-type expected-type)\0A        ;; (warn \22about to process an %accessor-typecheck failure, which may fail to properly print the error output\5Cnslot name is \22slot-name\22, expected-type-id is \22expected-type-id\22, object's actual type id is \22(type-id-of object)\22\5Cn\22)\0A        (error \22type check failed for record slot accessor: expected type \22expected-type\22, slot name \22slot-name\22, got \22 actual-type))))\0A  object)\0A\0A;; slot-value is a \22choke-point\22 that we can override while loading and expanding\0A;; the level-shifted code. see compile-begin for more details, or compiled peg parsers\0A;; that inhibit the expansion of slot-value while generating the maru code.\0A(define-form slot-value (type-name slot-name object)\0A  (let* ((type (eval type-name *env*))\0A         (slot-index (record/slot-index type slot-name)))\0A    `(oop-at\0A      ,(if (feature typecheck-slot-access)\0A           `(%accessor-typecheck ,(<type>-id type) ',slot-name ,object)\0A         object)\0A      ,slot-index)))\0A\0A;; sometimes (see e.g. compiled peg parsers) we prevent slot-value to get expanded to keep\0A;; the generated code a little less fragile to changes in the object layout. in those\0A;; situations, at a later time, when the generated code is expanded, we may\0A;; encounter set-slot-value forms, so let's provide them, too.\0A(define-form set-slot-value (type-name slot-name object value)\0A  (let* ((type (eval type-name *env*))\0A         (slot-index (record/slot-index type slot-name)))\0A    `(set-oop-at\0A      ,(if (feature typecheck-slot-access)\0A           `(%accessor-typecheck ,(<type>-id type) ',slot-name ,object)\0A         object)\0A      ,slot-index\0A      ,value)))\0A\0A(define-function type/slot-count-of-instances (type)\0A  (cond\0A    ((subtype? (type-of type) <record>)\09(record/effective-slot-count type))\0A    ((subtype? (type-of type) <type>)\090)\0A    (else\09\09\09\09(error \22type/slot-count-of-instances: called with something unexpected: \22 type))))\0A\0A(define-function %make-record-accessors (type raw-slot-access?)\0A  (assert (subtype? (type-of type) <record>) \22%make-record-accessors called with a non-record type \22 type)\0A  (%make-accessor-forms (<type>-name type)\0A                        (<record>-direct-slots type)\0A                        (or (and (<record>-super type)\0A                                 (subtype? (<record>-super type) <record>)\0A                                 (record/effective-slot-count (<record>-super type)))\0A                            0)\0A                        raw-slot-access?))\0A\0A;; redefine the preliminary bootstrap accessors with full featured ones\0A(eval `(let ()\0A         ,@(%make-record-accessors <type> false)\0A         ,@(%make-record-accessors <record> false)))\0A\0A(verbosity 2 (warn \22type registry is alive\5Cn\22))\0A\0A;;; at this point the type registry is bootstrapped, containing two types: <type> and <record>\0A\0A(assert (= (type-of <type>)\09<record>))\0A(assert (= (type-of <record>)\09<record>))\0A\0A(assert (= 2 (list-length (<record>-effective-slots <type>))))\0A(assert (= (+ 3 (list-length (<record>-effective-slots <type>))) (list-length (<record>-effective-slots <record>))))\0A\0A(define-function new-type-instance (name type)\0A  (assert (subtype? type <type>))\0A  (let ((id (allocate-type-id))\0A        (result (allocate (<type>-id type) (type/slot-count-of-instances type))))\0A    (verbosity 3 (warn \22new <type> instance: \22 name \22, id: \22 id\22\5Cn\22))\0A    (set (<type>-name\09result) name)\0A    (set (<type>-id\09result) id)\0A    (register-type result)\0A    result))\0A\0A(define-function new-<type> (name)\0A  (new-type-instance name <type>))\0A\0A(define-form define-type (name)\0A  (let ((type (new-<type> name)))\0A    ;; TODO we want this to be defined already when the upcoming forms get expanded. but it feels like a kludge...\0A    (eval `(define ,name ,type))\0A    `(define ,name ,type)))\0A\0A(define-function new-<record> (name super slots)\0A  (assert (or (not super) (and (not (pair? super)) (subtype? (type-of super) <type>))))\0A  (let ((type (new-type-instance name <record>)))\0A    (set (<record>-super\09\09type) super)\0A    (set (<record>-direct-slots\09\09type) slots)\0A    (set (<record>-effective-slots\09type) (record/compute-effective-slots type))\0A    type))\0A\0A;; args: name super slots . props\0A(define-form define-record (name . rest)\0A  (let ((super (pop rest))\0A        (slots (pop rest))\0A        (props rest))\0A    (set slots (map-with expand slots *env*))\0A    (set slots (list-remove () slots))\0A    (let ((record-type\09\09(new-<record> name (eval super) slots))\0A          (raw-slot-access?\09false))\0A      (list-do prop props\0A        (case prop\0A          (raw-slot-access\09(set raw-slot-access? true))\0A          (else\09\09\09(error \22define-record: unexpected property \22prop))))\0A      ;; so that it's already available at expand time...\0A      (eval `(define ,name ,record-type))\0A      ;; ...and at runtime.\0A      `(let ((type-obj ,record-type))\0A         (define ,name type-obj)\0A         ,@(%make-record-accessors record-type raw-slot-access?)\0A         type-obj))))\0A\0A;;; immediate type (i.e. a word with some tag bits)\0A\0A(define-record <immediate-type> <type> (tag-value tag-width))\0A\0A(define-function new-<immediate-type> (name tag-value tag-width)\0A  (let ((type (new-type-instance name <immediate-type>)))\0A    (set (<immediate-type>-tag-value\09type) tag-value)\0A    (set (<immediate-type>-tag-width\09type) tag-width)\0A    type))\0A\0A(define-form define-immediate (name tag-value tag-width)\0A  `(define ,name ,(new-<immediate-type> name (eval tag-value) (eval tag-width))))\0A\0A;;; boxed type (i.e. a full object with a header)\0A\0A(define-record <boxed-type> <type>\0A  ;; NOTE: it's possible to allocate heap objects of any length and\0A  ;; then set whatever type we want on them. so, it's possible to\0A  ;; e.g. allocate a large opaque object, put <symbol> as its type,\0A  ;; and memcpy an arbitrary long cstring into the object payload.\0A\0A  ;; TODO this ONE-WORD? thing is silly. either rename to\0A  ;; SINGLE-WORD?, or come up with some alternative that generalizes\0A  ;; better. how could (box <some-boxed-type> payload) work when the\0A  ;; payload is not a single word, but something longer that needs to\0A  ;; be memcpy'd into the object's body? maybe payload should then be\0A  ;; a lisp <array> whose elements get copied?\0A  (one-word?))\0A\0A(define-function new-<boxed-type> (name one-word?)\0A  (let ((type (new-type-instance name <boxed-type>)))\0A    (set (<boxed-type>-one-word? type) one-word?)\0A    type))\0A\0A;; TODO rename to define-boxed-cell, or maybe define-boxed-cell-type\0A(define-form define-boxed-word (name)\0A  `(define ,name ,(new-<boxed-type> name true)))\0A\0A(define-form define-boxed (name)\0A  `(define ,name ,(new-<boxed-type> name false)))\0A\0A;;; classes\0A\0A(define-form define-class (name basis fields)\0A  ;; TODO source-level compatibility. decide whether to delme.\0A  ;; TODO accessor regression: there used to be <peg>-result, now there's only a <parser>-result (inheritance)\0A  `(define-record ,name ,basis ,fields))\0A\0A;;; field accesors\0A\0A(define-function make-instance-accessors (var-name type-name slots)\0A  (when (pair? slots)\0A    (cons `(,(concat-symbols var-name '. (car slots))\0A             ()\0A             ((_)\0A              `(slot-value ,type-name ,(car slots) ,var-name)))\0A          (make-instance-accessors var-name type-name (cdr slots)))))\0A\0A;; Bind symbol macros for each slot on VAR-NAME.SLOT-NAME.  TODO is\0A;; this really what we want? instead of e.g. binding the slot names as\0A;; local variables?\0A(define-form with-instance-accessors (var-name type-name . body)\0A  (let ((accessors\09())\0A        (super\09\09(eval type-name *env*)))\0A    (while (is <record> super)\0A      (list-do accessor (make-instance-accessors var-name\0A                                                 (<type>-name super)\0A                                                 (<record>-direct-slots super))\0A        (push accessors accessor))\0A      (set super (<record>-super super)))\0A    `(with-forms ,accessors\0A       ,@body)))\0A\0A;;; constructors\0A\0A(define-form new (type-name . inits)\0A  (let* ((i -1)\0A         (type (eval type-name *env*))\0A         (allocate-form `(allocate ,(<type>-id type) ,(type/slot-count-of-instances type))))\0A    ;; TODO singletons for types whose instances have no slots?\0A    (if inits\0A        `(let ((_self_ ,allocate-form))\0A           ;; TODO the usefulness of this is questionable... delme and rename make to new?\0A           ,@(map (lambda (_init_)\0A                    (list 'set-oop-at '_self_ (incr i) _init_))\0A                  inits)\0A           _self_)\0A      allocate-form)))\0A\0A(define-form new* (type . inits)\0A  ;; this one doesn't need to know the type at expand-time\0A  (let ((i -1))\0A    `(let* ((_type_ ,type)\0A            (_self_ (allocate (<type>-id _type_)\0A                              (type/slot-count-of-instances _type_))))\0A       ,@(map (lambda (_init_) (list 'set-oop-at '_self_ (set i (+ i 1)) _init_)) inits)\0A       _self_)))\0A\0A(define-function %make-make-inits (env prefix inits)\0A  (when inits\0A    (let ((entry (first inits)))\0A      (when (= (first entry) 'when-at-expand) ; well, if we look at it as a DSL... or is it a KLUDGE?\0A        (set entry (expand entry env)))\0A      (when entry\0A        (cons `(set ,(concat-symbol prefix (first entry)) ,(second entry))\0A              (%make-make-inits env prefix (cdr inits)))))))\0A\0A(define-form make (type . inits)\0A  `(let ((self (new ,type)))\0A     (with-instance-accessors self ,type\0A       ,@(%make-make-inits *env* 'self. inits)\0A       self)))\0A\0A;;; built-in types\0A\0A;; NOTE the vm-functions provided by the eval executable assume\0A;; a certain memory layout for the built-in types.\0A;; what actually happens is encoded in the executable, and if you change any of these\0A;; then you need to bootstrap to reflect the changes in the next executable.\0A;; types are represented in the target as successive integers.\0A\0A;; NOTE these type definitions also encode the object layout in the\0A;; target, which may or may not be a good idea. maybe there should be\0A;; separate define-object-layout forms in the target code for that?\0A\0A;; TODO type objects and their accessors should be serialized into the\0A;; compiled binary and this should be wrapped in a big (when-at-expand\0A;; bootstrapping? ...). this would also reflect the fact that editing\0A;; these and bringing it out of sync with the level-shifted binary is\0A;; not an option without grave consequences. such a setup would\0A;; hopefully also simplify the bootstrapping dance above.\0A(define-type\09\09<data>)\09\09\09\09\09; some blob; used for stuff like the elements of <string> and <array>\0A\0A(define-immediate\09<undefined>\09\090 ())\09\09; nil tag-width means that it's an entire word of a well-known value; in this case zero\0A(if-at-expand true\0A  (define-immediate\09<long>\09\09\091 1)\0A  (define-boxed-word\09<long>))\09\09\09\09; provides a full-word integer, but bootstrap is about 25% slower\0A(define-record\09\09<fixed>\09\09\09() (function))\0A;;(define-boxed\09\09<symbol>)\09\09\09\09; a cstr is inline into the object's body\0A(define-record\09\09<symbol>\09\09() (name))\0A\0A(define-record\09\09<array>\09\09\09() (size elements)) ; an array of oop's\0A(define-record\09\09<memory-block>\09\09() (size elements)) ; an array of raw bytes\0A(define-record\09\09<string>\09\09() (size elements))\0A;; TODO rename body to program-code, or maybe machine-code is better\0A;; TODO harmonize name with <target-function>, but how? <function> and <t/function>\0A(define-record\09\09<expr>\09\09\09() (parameters body env ctx\0A                                                     (when-at-expand (feature track-expr-names)\09name)\0A                                                     (when-at-expand (feature profiler)\09\09profiler-counter)))\0A(define-record\09\09<form>\09\09\09() (function symbol))\09; these are expander lambda's\0A(define-record\09\09<variable>\09\09() (name value env index))\0A(define-record\09\09<env>\09\09\09() (parent level offset bindings stable\0A                                                     (when-at-expand (feature debug-info)\09\09name)))\0A(define-record\09\09<context>\09\09() (home env bindings callee))\0A(define-record\09\09<pair>\09\09\09() (head tail))\0A\0A;; a heap object with a function pointer, and optionally a name.\0A;; TODO rename to <lower-function>\0A(define-record <target-function> ()\0A  (program-code\0A   (when-at-expand (feature track-expr-names)\09name)\0A   (when-at-expand (feature profiler)\09\09profiler-counter)))\0A\0A;; a word/cell/pointer in the lower realm, boxed, so that it can be\0A;; stored in the maru heap.\0A(define-boxed-word <lower-cell>)\0A\0A(define-boxed-word <cell-64>)\0A\0A;; TODO why are some of these here, and some are vm-functions? unify one way or another!\0A;;(define-function undefined?\09(obj)\09(= <undefined>\09(type-of obj)))\0A(define-function long?\09\09(obj)\09(= <long>\09(type-of obj)))\0A(define-function expr?\09\09(obj)\09(= <expr>\09(type-of obj)))\0A(define-function variable?\09(obj)\09(= <variable>\09(type-of obj)))\0A\0A(when-at-expand bootstrapping?\0A  ;; host-slave leakage: let's map the following host types to their\0A  ;; respective slave equivalents, so that calling the slave's TYPE-OF\0A  ;; on one of their instances will return the slave type object\0A  ;; instead of that of the host's. this is mainly needed to\0A  ;; seamlessly interact with the data returned by the host's reader\0A  ;; while we are inside the slave; e.g. to be able to install\0A  ;; <selector> methods on these types in the slave, and expect them\0A  ;; to be called when e.g. DO-PRINT is called in the slave on some\0A  ;; source code returned by the host's reader.\0A  (list-do entry\0A           `((\22\22\09,<string>)\0A             (42\09,<long>)\0A             (t\09\09,<symbol>)\0A             ((1)\09,<pair>)\0A             (()\09,<undefined>)\0A             )\0A    (apply (lambda (instance type)\0A             (set (array-at %type-id-map/host->slave (type-id-of instance))\0A                  (<type>-slave-id type))\0A             (assert (= (type-of instance) type)))\0A           entry))\0A  (verbosity 2\0A    (warn \22host->slave type mapping:\5Cn\22)\0A    (types-do type\0A      (let ((id (<type>-id type)))\0A        (warn \22  \22type\22: \22 id \22 -> \22(array-at %type-id-map/host->slave id)\22\5Cn\22)))))\0A\00"
 @m_ostr1875 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 48027, ptr bitcast ([24014 x i8]* @m_cstr1874 to ptr) }}
-@m_cstr1876 = private unnamed_addr constant [17 x i8] c"image/generate.l\00"
+@m_cstr1876 = private unnamed_addr constant [17 x i8] c"source/veir-ir.l\00"
 @m_ostr1877 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1876 to ptr) }}
-@m_cstr1878 = private unnamed_addr constant [1718 x i8] c";;; -*- mode: lisp; coding: us-ascii -*-\0A(require \22source/files.l\22)\0A(require \22image/manifest.l\22)\0A\0A(define-function image-write (stream text)\0A  (for (i 0 (string-length text))\0A    (file-write-byte-or-die (string-at text i) stream)))\0A\0A(define-function image-quote (stream text)\0A  (file-write-byte-or-die ?\5C\22 stream)\0A  (for (i 0 (string-length text))\0A    (let ((c (string-at text i)))\0A      (if (or (= c ?\5C\22) (= c ?\5C\5C))\0A          (file-write-byte-or-die ?\5C\5C stream))\0A      (file-write-byte-or-die c stream)))\0A  (file-write-byte-or-die ?\5C\22 stream))\0A\0A(define-function image-marker? (text pos marker)\0A  (let ((same true) (n (string-length marker)))\0A    (if (> (+ pos n) (string-length text)) false\0A      (begin\0A        (for (j 0 n)\0A          (if (!= (string-at text (+ pos j)) (string-at marker j))\0A              (set same false)))\0A        same))))\0A\0A(define-function image-table (stream)\0A  (image-write stream \22(define-function embedded-source (path)\5Cn  (cond\5Cn\22)\0A  (list-do path *image-files*\0A    (image-write stream \22    ((embedded-path=? path \22)\0A    (image-quote stream path)\0A    (image-write stream \22) \22)\0A    (image-quote stream (image-source path))\0A    (image-write stream \22)\5Cn\22))\0A  (image-write stream \22    (else 0)))\5Cn\22))\0A\0A(let ((template (image-source \22image/vm-template.l\22))\0A      (marker \22@@TABLE@@\22)\0A      (out (file-open-or-die \22candidate-vm.l\22 \22w\22))\0A      (i 0))\0A  (while (< i (string-length template))\0A    (if (image-marker? template i marker)\0A        (begin (image-table out) (set i (+ i (string-length marker))))\0A      (begin (file-write-byte-or-die (string-at template i) out)\0A             (set i (+ i 1)))))\0A  (file-close-or-die out))\0A(println \22Generated candidate-vm.l from embedded sources using Maru\22)\0A\00"
-@m_ostr1879 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3435, ptr bitcast ([1718 x i8]* @m_cstr1878 to ptr) }}
-@m_cstr1880 = private unnamed_addr constant [17 x i8] c"image/manifest.l\00"
-@m_ostr1881 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1880 to ptr) }}
-@m_cstr1882 = private unnamed_addr constant [2038 x i8] c"(define *image-files* (list \22boot.l\22 \22source/adt.l\22 \22source/ansiterm.l\22 \22source/arc-base.l\22 \22source/arc.l\22 \22source/arena.l\22 \22source/bel.l\22 \22source/bootstrapping/early.l\22 \22source/bootstrapping/host-ready.l\22 \22source/bootstrapping/late.l\22 \22source/bootstrapping/prepare.l\22 \22source/brevity.l\22 \22source/c/cffi.l\22 \22source/c/cgrov.l\22 \22source/checkpoint.l\22 \22source/compiler/emit-early.l\22 \22source/compiler/emit-late.l\22 \22source/compiler/emit-llvm.l\22 \22source/compiler/emit-objects-llvm.l\22 \22source/compiler/target.l\22 \22source/control-structures.l\22 \22source/conversion-lower.l\22 \22source/conversion-min.l\22 \22source/conversion.l\22 \22source/debug-min.l\22 \22source/dectree.l\22 \22source/destructuring.l\22 \22source/env-lower.l\22 \22source/env-min.l\22 \22source/evaluator/arrays.l\22 \22source/evaluator/constructors.l\22 \22source/evaluator/eval.l\22 \22source/evaluator/gc.l\22 \22source/evaluator/printer.l\22 \22source/evaluator/reader.l\22 \22source/evaluator/repl-tasks.l\22 \22source/evaluator/types.l\22 \22source/evaluator/vm-early.l\22 \22source/evaluator/vm-functions.l\22 \22source/evaluator/vm-late.l\22 \22source/evaluator/vm-with-file-support.l\22 \22source/evaluator/vm.l\22 \22source/files.l\22 \22source/generic.l\22 \22source/iteration-min.l\22 \22source/list-basic.l\22 \22source/list-min.l\22 \22source/math-min.l\22 \22source/nondet.l\22 \22source/patc.l\22 \22source/pattern.l\22 \22source/platforms/linux/eval.l\22 \22source/platforms/linux/linux.cgrov.x86_64-unknown-linux-gnu.l\22 \22source/platforms/linux/linux.l\22 \22source/platforms/linux/session-files.l\22 \22source/platforms/linux/streams.l\22 \22source/platforms/linux/syscall-llvm.l\22 \22source/platforms/linux/syscall.l\22 \22source/platforms/linux/vm-functions.l\22 \22source/platforms/load-platform.l\22 \22source/platforms/platform-c-based.l\22 \22source/platforms/platform-common.l\22 \22source/platforms/run-compiler.l\22 \22source/printing.l\22 \22source/selector.l\22 \22source/sequences-basic.l\22 \22source/sequences-min.l\22 \22source/signature.l\22 \22source/sparse.l\22 \22source/streams-min-late.l\22 \22source/streams-min.l\22 \22source/symbolic.l\22 \22source/types.l\22 \22image/generate.l\22 \22image/manifest.l\22 \22image/vm-template.l\22 \22image/eval.l\22))\0A\00"
-@m_ostr1883 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 4075, ptr bitcast ([2038 x i8]* @m_cstr1882 to ptr) }}
-@m_cstr1884 = private unnamed_addr constant [20 x i8] c"image/vm-template.l\00"
-@m_ostr1885 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr1884 to ptr) }}
-@m_cstr1886 = private unnamed_addr constant [10208 x i8] c";;; -*- mode: lisp; coding: us-ascii -*-\0A\0A;; TODO FIXME file-stream returns an instance of a type that is not\0A;; available at runtime in the interpreter, yet, we bind its value to\0A;; *standard-output* & co... it's and extra complexity that this type\0A;; id will have quite a gap in the type id's (4-5). without fixing\0A;; this situation the streams will be an object of an unknown type in\0A;; the evaluator, or even worse: a different type gets loaded and\0A;; assigned the same type id. need to think more about the compilation\0A;; of types, because the current setup is clearly inadequate.\0A\0A(define-form initialize-stream (target-name our-name)\0A  (assert (symbol? our-name)) ; symbol macros should be expanded after the call form macros\0A  `(gc/let* ((stream (file-stream ,target-name)))\0A     (debug (platform/diag-print \22initializing \22 (string ,(symbol->string our-name)) \22\5Cn\22))\0A     (set ,our-name stream)\0A     ;; the maru-user env was create earlier, let's set it there, too.\0A     ;; TODO clarify: why in maru-user?\0A     (set (variable-value *maru* ,(concat-symbol 'symbol/ our-name))\0A          stream)))\0A\0A(define-function initialize-streams (in-handle out-handle err-handle)\0A  ;; NOTE: a WITH-FORMS is tempting here, but the body of WITH-FORMS'\0A  ;; is not executed in the right env. years later: not sure what that\0A  ;; means, but a WITH-FORMS indeed seems to lead to a backtrace.\0A  ;; TODO rename to *input*?\0A  ;; TODO do we need a *debug-input*?\0A  (initialize-stream in-handle\09*standard-input*)\0A  (initialize-stream out-handle\09*standard-output*)\0A  (initialize-stream err-handle\09*error-output*)\0A  (initialize-stream err-handle\09*debug-output*))\0A\0A(require \22source/platforms/linux/session-files.l\22)\0A(require \22source/evaluator/repl-tasks.l\22)\0A\0A(define-vm-function repl-stream ((input _ *standard-input*)\0A                                        (output _ *standard-output*)\0A                                        (interactive? _ true))\0A  (safety 1 (assert (gc/valid-maru-value? input) (gc/valid-maru-value? output)))\0A  ;; This won't work as-is now that we have a linux platform where\0A  ;; there's no fscanf and the streams are not of type <libc-stream>...\0A  ;; (unless interactive?\0A  ;;   (let ((libc-handle (unbox <lower-cell> (<libc-stream>-handle input))))\0A  ;;     (libc/fscanf libc-handle \22#!%*[^\5Cx0a\5Cx0d]\22))) ; drop the possible #!./eval first line of the file\0A  (gc/let* (exp\0A            result\0A            (reader-input (if interactive? (cooperative-input input output) input)))\0A    (if (not interactive?)\0A        ;; 0544: \EB\B9\84\EB\8C\80\ED\99\94\ED\98\95 \ED\8C\8C\EC\9D\BC\EC\9D\80 2-\ED\8C\A8\EC\8A\A4 (\EC\A0\95\EC\9D\98 \EC\8A\AC\EB\A1\AF \EC\84\A0\EB\93\B1\EB\A1\9D \ED\9B\84 \EC\88\9C\EC\84\9C\EB\8C\80\EB\A1\9C \ED\8F\89\EA\B0\80)\0A        (gc/let* ((forms (%read-all-forms reader-input)))\0A          (%preregister-forms forms)\0A          (while (pair? forms)\0A            (set result (expand-encode-eval (car forms)))\0A            (set forms (cdr forms))))\0A    (while (let ()\0A             (when interactive?\0A               ($put-all output \22maru> \22)\0A               (platform/flush-streams))\0A             (not (= +end+ (set exp (read reader-input)))))\0A      (unless (= +end+ exp)\0A        (set result (expand-encode-eval exp))\0A        (when interactive?\0A          (do-print output result false)\0A          ($put output ?\5Cn)             ; newline\0A          (platform/flush-streams)))))\0A    (when interactive?\0A      ($put-all output \22\5Cnmorituri te salutant\5Cn\22))\0A\0A    ;; FIXME this is somewhat arbitrary\0A    (if (long? result)\0A\09result\0A      (box <long> 0))))\0A\0A(define-form with-input-from-file (args . body)\0A  (let ((var\09\09(first args))\0A        (file-name\09(second args)))\0A    ;; file-open is a vm-function, we need to unbox its return value\0A    `(let ((__file-handle\09(unbox <lower-cell> (file-open-or-die ,file-name \22r\22))))\0A       (gc/let* ((,var\09\09(file-stream __file-handle)))\0A         (let ((__result\09,@body))\0A           (file-close __file-handle)\0A           __result)))))\0A\0A;;; -*- mode: lisp; coding: us-ascii -*-\0A(define-record <embedded-stream> <stream> (data position))\0A\0A(define-function embedded-stream (data)\0A  (make/opaque <embedded-stream> (data (string->C-string data)) (position 0)))\0A\0A(define-method $at-end? <embedded-stream> ()\0A  (= 0 (byte-at self.data self.position)))\0A\0A(define-method $peek <embedded-stream> ()\0A  (let ((c (byte-at self.data self.position)))\0A    (if (= c 0) +end+ c)))\0A\0A(define-method $next <embedded-stream> ()\0A  (let ((c (byte-at self.data self.position)))\0A    (if (= c 0) +end+\0A      (begin (set self.position (+ self.position 1)) c))))\0A\0A(define-function embedded-path=? (a b)\0A  (let ((i 0) (b (string->C-string b)))\0A    (while (and (!= 0 (byte-at a i)) (= (byte-at a i) (byte-at b i)))\0A      (set i (+ i 1)))\0A    (= (byte-at a i) (byte-at b i))))\0A\0A\0A@@TABLE@@\0A(define-vm-function image-source ((path <string>))\0A  (let ((text (embedded-source (string->C-string path))))\0A    (or text (error \22no image source: \22 path))))\0A\0A(define-vm-function (load ()) ((path <string>))\0A  (let ((payload (embedded-source (string->C-string path))))\0A    (if payload\0A        (gc/let* ((stream (embedded-stream payload)))\0A          (expand-encode-eval-stream stream))\0A      (with-input-from-file (stream path)\0A        (expand-encode-eval-stream stream)))))\0A\0A(define-function embedded-or-file-repl (path)\0A  (let ((payload (embedded-source (string->C-string path))))\0A    (if payload\0A        (gc/let* ((stream (embedded-stream payload)))\0A          (repl-stream stream *standard-output* false))\0A      (with-input-from-file (stream path)\0A        (repl-stream stream *standard-output* false)))))\0A\0A(define-function process-command-line-arguments (argc argv)\0A  (debug-print \22start processing argv\22)\0A\0A  ;; *command-line-arguments*\0A  (let ((cla-var (environment-define *globals* (string->symbol \22*command-line-arguments*\22) ())))\0A    ;; initialize *cla*\0A    (gc/let* ((tmp ()))\0A      (let ((idx argc))\0A        ;; we skip the first, i.e. the name of the executable\0A        (while (< 0 (decr idx))\0A          (set tmp (cons () tmp))\0A          (put/head tmp (C-string->string (oop-at argv idx)))\0A          (debug-print \22processing argv \22(box <long> idx)\22 = \22(get/head tmp))))\0A      (set (<variable>-value cla-var) tmp))\0A\0A    (debug-print \22*command-line-arguments* is initialized to: \22 (<variable>-value cla-var))\0A\0A    ;; TODO shouldn't the processing be moved into the upper? into boot.l?\0A\0A    ;; process *cla*\0A    (let ((exit-code 0)\0A          cla)\0A      (gc/let* (arg\0A                tmp)\0A        (with-forms ((pop-cla (_ '(set (<variable>-value cla-var) (set cla (get/tail cla))))))\0A          (while (and (= 0 exit-code)\0A                      (pair? (set cla (<variable>-value cla-var))))\0A            (set arg (get/head cla))\0A            (pop-cla)\0A            (cond\0A              ;; -v\0A              ((string= \22-v\22 arg)\0A               (incr *verbosity*)\0A               ;; KLUDGE propagate the value from the target up into\0A               ;; the evaluator by hand. ideally this should be done\0A               ;; automatically.\0A               (set tmp (box <long> *verbosity*))\0A               (set (variable-value *maru* symbol/*verbosity*) tmp))\0A\0A              ((string= \22-d\22 arg)\0A               (if-at-expand (feature debug-output)\0A                   (set *debug-output-enabled?* true)\0A                 (platform/diag-print \22WARNING: (feature debug-output) was not enabled while compiling this build, ignoring -d\5Cn\22)))\0A\0A              ;; -O\0A              ((string= \22-O\22 arg)\0A               (incr *optimised*)\0A               ;; KLUDGE propagate the value from the target up into\0A               ;; the evaluator by hand. ideally this should be done\0A               ;; automatically.\0A               (set tmp (box <long> *optimised*))\0A               (set (variable-value *maru* symbol/*optimised*) tmp))\0A\0A              ;; -p\0A              ((string= \22-p\22 arg)\0A               (if-at-expand (feature profiler)\0A                   (let ((usecs 1000))\0A                     (install_profiler_handler\0A                      (<target-function>-program-code profiler/take-sample))\0A                     (set_profiler_interval usecs)\0A                     (platform/diag-print \22enabled profiling at every \22usecs\22 uSec(s)\22))\0A                 (platform/diag-print \22WARNING: this build has no profiler, ignoring -p\5Cn\22)))\0A\0A              ;; -\0A              ((string= \22-\22 arg)\0A               (repl-stream *standard-input* *standard-output* true))\0A\0A              ;; --call to call a function\0A              ((string= \22--call\22 arg)\0A               (debug-print \22processing a --call\22)\0A               (unless (pair? cla)\0A                 (fatal \22--call requires an argument\22))\0A               (set arg (get/head cla))\0A               (pop-cla)\0A               (let ((sym (string->symbol arg)))\0A                 (gc/let* ((form (cons sym ())))\0A                   (expand-encode-eval form))))\0A\0A              ;; --define to define a variable\0A              ((string= \22--define\22 arg)\0A               (debug-print \22processing a --define\22)\0A               (unless (and (pair? cla)\0A                            (pair? (get/tail cla)))\0A                 (fatal \22--define requires two arguments\22))\0A               (gc/let* ((name\09(first  cla))\0A                         (value\09(second cla)))\0A                 (pop-cla)\0A                 (pop-cla)\0A                 ;; convert to long when possible\0A                 (cond\0A                   ((string= value \22true\22)\0A                    (set value symbol/true))\0A                   ((string= value \22false\22)\0A                    (set value ()))\0A                   (else\0A                    (let ((i (string->long* value 10)))\0A                      (unless (= +end+ i)\0A                        (set value (box <long> i))))))\0A                 (environment-define *globals*\0A                                     (string->symbol name)\0A                                     value)))\0A\0A              ;; read file as a program\0A              (else\0A               (verbosity 1 (print-all *debug-output* \22loading file: \22arg\22\5Ct(as a CLA)\5Cn\22))\0A               (let ()\0A                 (set exit-code (unbox <long> (embedded-or-file-repl arg)))\0A                 (when (or (<= 2 *verbosity*)\0A                           (not (= 0 exit-code)))\0A                   (print-all *debug-output* \22exit-code of file \22arg\22: \22(box <long> exit-code)\22\5Cn\22))))))))\0A\0A      exit-code)))\0A\00"
-@m_ostr1887 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 20415, ptr bitcast ([10208 x i8]* @m_cstr1886 to ptr) }}
-@m_cstr1888 = private unnamed_addr constant [13 x i8] c"image/eval.l\00"
-@m_ostr1889 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 25, ptr bitcast ([13 x i8]* @m_cstr1888 to ptr) }}
-@m_cstr1890 = private unnamed_addr constant [1150 x i8] c";;; -*- mode: lisp; coding: us-ascii -*-\0A\0A(load \22source/evaluator/vm-early.l\22)\0A(load \22source/debug-min.l\22)\0A(load \22source/evaluator/vm.l\22)\0A\0A;;;\0A;;; garbage collector\0A;;; ----------------------------------------------------------------\0A\0A(load \22source/evaluator/eval.l\22)\0A\0A(define-function %syscall-rc-assert (syscall-number rc)\0A  (or (<= 0 rc) (error \22syscall*: \22(box <long> syscall-number)\22 returned with: \22(box <long> rc)\22\5Cn\22))\0A  rc)\0A\0A(load \22source/platforms/linux/vm-functions.l\22)\0A(load \22source/platforms/linux/streams.l\22)\0A(load \22candidate-vm.l\22)\0A\0A(define-function main (argc argv)\0A  (debug (platform/diag-print \22linux main is alive\5Cn\22))\0A  (main/common argc argv\0A               linux/STDIN_FILENO linux/STDOUT_FILENO linux/STDERR_FILENO\0A               (lambda ()\0A                 (environment-define *maru*\0A                                     (string->symbol \22feature/platform/linux\22)\0A                                     symbol/true)\0A                 (environment-define *maru*\0A                                     (string->symbol \22feature/platform/posix\22)\0A                                     symbol/true))))\0A\0A(load \22source/evaluator/vm-late.l\22)\0A\00"
-@m_ostr1891 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 2299, ptr bitcast ([1150 x i8]* @m_cstr1890 to ptr) }}
+@m_cstr1878 = private unnamed_addr constant [47459 x i8] c";;; veir-ir.l \E2\80\94 maru_v0.0028: Maru core VeIR-compatible SSA IR library.\0A;;; Promoted from DLM prototype; self-contained core Lisp (no DLM hooks).\0A;;; API: veir-parse-file, veir-parse-text, veir-verify, veir-run, veir-fold,\0A;;;      veir-print-text, veir-print-file, veir-status, veir-reset.\0A\0A(define-function vl-rev (xs)\0A  (let* ((out ()) (cur xs))\0A    (while (pair? cur) (set out (cons (car cur) out)) (set cur (cdr cur)))\0A    out))\0A(define-function vl-len (xs)\0A  (let* ((n 0) (cur xs)) (while (pair? cur) (set n (+ n 1)) (set cur (cdr cur))) n))\0A(define-function vl-nth (xs n)\0A  (let* ((cur xs) (k n))\0A    (while (> k 0) (set cur (cdr cur)) (set k (- k 1)))\0A    (car cur)))\0A(define-function vl-append (xs ys)\0A  (let* ((out ()) (cur xs))\0A    (while (pair? cur) (set out (cons (car cur) out)) (set cur (cdr cur)))\0A    (while (pair? out) (set ys (cons (car out) ys)) (set out (cdr out)))\0A    ys))\0A(define-function vl-member? (x xs)\0A  (let* ((cur xs) (hit false))\0A    (while (and (pair? cur) (not hit))\0A      (if (equal x (car cur)) (set hit true) ())\0A      (set cur (cdr cur)))\0A    hit))\0A(define-function vl-assoc (k xs)\0A  (let* ((cur xs) (out ()))\0A    (while (and (pair? cur) (not (pair? out)))\0A      (if (equal k (car (car cur))) (set out (car cur)) ())\0A      (set cur (cdr cur)))\0A    out))\0A(define-function vl-map (f xs)\0A  (let* ((cur xs) (out ()))\0A    (while (pair? cur)\0A      (set out (cons (f (car cur)) out))\0A      (set cur (cdr cur)))\0A    (vl-rev out)))\0A(define-function vl-filter (f xs)\0A  (let* ((cur xs) (out ()))\0A    (while (pair? cur)\0A      (if (f (car cur)) (set out (cons (car cur) out)) ())\0A      (set cur (cdr cur)))\0A    (vl-rev out)))\0A(define-function vl-char->string (c)\0A  (let* ((s (string 1))) (set-string-at s 0 c) s))\0A(define-function vl-chars->string (xs)\0A  (let* ((n (vl-len xs)) (s (string n)) (i 0) (cur xs))\0A    (while (pair? cur) (set-string-at s i (car cur)) (set cur (cdr cur)) (set i (+ i 1)))\0A    s))\0A\0A(define-function vl-substr (s a b)\0A  (let* ((out ()) (i a) (n (string-length s)))\0A    (if (< a 0) (set i 0) ())\0A    (if (> b n) (set b n) ())\0A    (while (< i b)\0A      (set out (cons (string-at s i) out))\0A      (set i (+ i 1)))\0A    (vl-chars->string (vl-rev out))))\0A(define-function vl-trim (s)\0A  (let* ((n (string-length s)) (a 0) (b n))\0A    (while (and (< a b) (let* ((c (string-at s a))) (or (= c 32) (= c 9) (= c 10) (= c 13)))) (set a (+ a 1)))\0A    (while (and (> b a) (let* ((c (string-at s (- b 1)))) (or (= c 32) (= c 9) (= c 10) (= c 13)))) (set b (- b 1)))\0A    (vl-substr s a b)))\0A(define-function vl-lines (s)\0A  (let* ((n (string-length s)) (i 0) (cur ()) (out ()))\0A    (while (< i n)\0A      (let* ((c (string-at s i)))\0A        (if (= c 10)\0A            (begin (set out (vl-append out (list (vl-chars->string (vl-rev cur)))))\0A                   (set cur ()))\0A          (if (= c 13) () (set cur (cons c cur)))))\0A      (set i (+ i 1)))\0A    (if (pair? cur) (set out (vl-append out (list (vl-chars->string (vl-rev cur))))) ())\0A    out))\0A(define-function vl-read-file (path)\0A  (let* ((fd (file-open path \22r\22)) (out ()) (b 0))\0A    (if (not fd) (error \22veir-ir: cannot open \22 path) ())\0A    (let* ((done false))\0A      (while (not done)\0A        (set b (file-read-byte fd))\0A        (if (equal b ()) (set done true)\0A          (set out (cons b out)))))\0A    (file-close fd)\0A    (vl-chars->string (vl-rev out))))\0A(define-function vl-write-str (s fd i)\0A  (if (< i (string-length s))\0A      (begin (file-write-byte (string-at s i) fd) (vl-write-str s fd (+ i 1)))\0A    0))\0A(define-function vl-write-file (path s)\0A  (let* ((fd (file-open path \22w\22)))\0A    (if (not fd) (error \22veir-ir: cannot write \22 path) ())\0A    (vl-write-str s fd 0)\0A    (file-close fd)\0A    path))\0A(define-function vl-join (xs sep)\0A  (let* ((out \22\22) (cur xs) (first true))\0A    (while (pair? cur)\0A      (if first (set first false) (set out (concat-strings out sep)))\0A      (set out (concat-strings out (car cur)))\0A      (set cur (cdr cur)))\0A    out))\0A(define-function vl-parse-int (s)\0A  (let* ((n (string-length s)) (i 0) (neg false) (v 0) (ok (> n 0)))\0A    (if (and (> n 0) (= (string-at s 0) 45))\0A        (begin (set neg true) (set i 1)) ())\0A    (if (= i n) (set ok false) ())\0A    (while (and ok (< i n))\0A      (let* ((c (string-at s i)))\0A        (if (or (< c 48) (> c 57)) (set ok false)\0A          (set v (+ (* v 10) (- c 48)))))\0A      (set i (+ i 1)))\0A    (if (not ok) 0 (if neg (- 0 v) v))))\0A\0A;;; veir_core.l \E2\80\94 dlm v0.0672: Maru-native VeIR-shaped SSA IR core\0A;;; (regions/blocks/operations, verifier, small-step interpreter, fold pass).\0A\0A(define pv-veir-functions ())\0A(define pv-veir-parse-error \22\22)\0A(define pv-veir-verify-error \22\22)\0A(define pv-veir-current-path \22\22)\0A\0A;; ---------- records ----------\0A(define-function vc-fn-name (f) (vl-nth f 1))\0A(define-function vc-fn-params (f) (vl-nth f 2))\0A(define-function vc-fn-ret (f) (vl-nth f 3))\0A(define-function vc-fn-blocks (f) (vl-nth f 4))\0A(define-function vc-blk-label (b) (vl-nth b 1))\0A(define-function vc-blk-params (b) (vl-nth b 2))\0A(define-function vc-blk-ops (b) (vl-nth b 3))\0A(define-function vc-op-name (o) (vl-nth o 1))\0A(define-function vc-op-res (o) (vl-nth o 2))\0A(define-function vc-op-rtype (o) (vl-nth o 3))\0A(define-function vc-op-operands (o) (vl-nth o 4))\0A(define-function vc-op-attrs (o) (vl-nth o 5))\0A(define-function vc-mk-fn (name params ret blocks)\0A  (list 'veir-func name params ret blocks))\0A(define-function vc-mk-blk (label params ops)\0A  (list 'veir-block label params ops))\0A(define-function vc-mk-op (name res rtype operands attrs)\0A  (list 'veir-op name res rtype operands attrs))\0A\0A(define-function vc-drop (xs n)\0A  (let* ((cur xs) (k n))\0A    (while (and (> k 0) (pair? cur)) (set cur (cdr cur)) (set k (- k 1)))\0A    cur))\0A(define-function vc-parse-int (s)\0A  (let* ((v (vl-parse-int s))) (if (equal v 'none) 0 v)))\0A(define-function vc-ws? (c)\0A  (or (= c 32) (= c 9) (= c 10) (= c 13)))\0A(define-function vc-sep? (c)\0A  (or (= c 44) (= c 58) (= c 40) (= c 41) (= c 123) (= c 125) (= c 61)))\0A\0A(define-function vc-tokenize (s)\0A  (let* ((n (string-length s)) (i 0) (out ()))\0A    (while (< i n)\0A      (let* ((c (string-at s i)))\0A        (cond\0A          ((vc-ws? c) (set i (+ i 1)))\0A          ((and (= c 47) (< (+ i 1) n) (= (string-at s (+ i 1)) 47))\0A           (set i n))\0A          ((and (= c 45) (< (+ i 1) n) (= (string-at s (+ i 1)) 62))\0A           (set out (vl-append out (list \22->\22)))\0A           (set i (+ i 2)))\0A          ((vc-sep? c)\0A           (set out (vl-append out (list (vl-char->string c))))\0A           (set i (+ i 1)))\0A          (else\0A           (let* ((j i))\0A             (while (and (< j n) (not (vc-ws? (string-at s j)))\0A                         (not (vc-sep? (string-at s j)))\0A                         (not (and (= (string-at s j) 45) (< (+ j 1) n)\0A                                   (= (string-at s (+ j 1)) 62))))\0A               (set j (+ j 1)))\0A             (set out (vl-append out (list (vl-substr s i j))))\0A             (set i j))))))\0A    out))\0A\0A(define-function vc-parse-params (toks)\0A  ; toks are between '(' and ')'\0A  (let* ((cur toks) (out ()))\0A    (while (pair? cur)\0A      (let* ((t (car cur)))\0A        (cond\0A          ((or (equal t \22,\22) (equal t \22(\22) (equal t \22)\22)) (set cur (cdr cur)))\0A          ((and (> (string-length t) 0) (= (string-at t 0) 37))\0A           (let* ((rest (cdr cur)))\0A             (if (and (pair? rest) (equal (car rest) \22:\22))\0A                 (if (pair? (cdr rest))\0A                     (let* ()\0A                       (set out (vl-append out (list (list t (car (cdr rest))))))\0A                       (set cur (cdr (cdr rest))))\0A                   (set cur rest))\0A                 (set cur rest))))\0A          (else (set cur (cdr cur))))))\0A    out))\0A\0A(define-function vc-parse-bpart (toks)\0A  (let* ((label (if (pair? toks) (car toks) \22\22))\0A        (cur (if (pair? toks) (cdr toks) ()))\0A        (args ()))\0A    (if (and (pair? cur) (equal (car cur) \22(\22))\0A        (let* ((done false))\0A          (set cur (cdr cur))\0A          (while (and (pair? cur) (not done))\0A            (let* ((t (car cur)))\0A              (cond ((equal t \22)\22) (set done true))\0A                    ((equal t \22,\22) ())\0A                    (else (set args (vl-append args (list t))))))\0A            (set cur (cdr cur)))\0A          (list label args cur))\0A      (list label () cur))))\0A\0A(define-function vc-int-syntax? (s)\0A  (let* ((n (string-length s)) (i 0) (ok (> n 0)))\0A    (if (and (> n 0) (= (string-at s 0) 45)) (set i 1) ())\0A    (if (= i n) (set ok false) ())\0A    (while (and ok (< i n))\0A      (let* ((c (string-at s i)))\0A        (if (or (< c 48) (> c 57)) (set ok false) ()))\0A      (set i (+ i 1)))\0A    ok))\0A\0A(define-function vc-parse-op (res opname rest)\0A  (cond\0A    ((equal opname \22arith.constant\22)\0A     (if (and (= (vl-len rest) 3) (equal (vl-nth rest 1) \22:\22)\0A              (vc-int-syntax? (vl-nth rest 0)))\0A         (vc-mk-op opname res (vl-nth rest 2) () (list (vc-parse-int (vl-nth rest 0))))\0A       (begin (set pv-veir-parse-error \22constant_syntax\22) ())))\0A    ((or (equal opname \22arith.addi\22) (equal opname \22arith.subi\22)\0A         (equal opname \22arith.muli\22) (equal opname \22arith.divsi\22))\0A     (if (and (= (vl-len rest) 5) (equal (vl-nth rest 1) \22,\22)\0A              (equal (vl-nth rest 3) \22:\22))\0A         (vc-mk-op opname res (vl-nth rest 4)\0A           (list (vl-nth rest 0) (vl-nth rest 2)) ())\0A       (begin (set pv-veir-parse-error \22binop_syntax\22) ())))\0A    ((equal opname \22arith.cmpi\22)\0A     (if (and (= (vl-len rest) 7) (equal (vl-nth rest 1) \22,\22)\0A              (equal (vl-nth rest 3) \22,\22) (equal (vl-nth rest 5) \22:\22))\0A         (vc-mk-op opname res \22i1\22\0A           (list (vl-nth rest 2) (vl-nth rest 4))\0A           (list (vl-nth rest 0) (vl-nth rest 6)))\0A       (begin (set pv-veir-parse-error \22cmpi_syntax\22) ())))\0A    ((equal opname \22cf.br\22)\0A     (if (>= (vl-len rest) 1)\0A         (let* ((bp (vc-parse-bpart rest)))\0A           (vc-mk-op opname \22\22 \22\22 (vl-nth bp 1) (list (vl-nth bp 0))))\0A       (begin (set pv-veir-parse-error \22br_syntax\22) ())))\0A    ((equal opname \22cf.cond_br\22)\0A     (if (and (>= (vl-len rest) 3) (equal (vl-nth rest 1) \22,\22))\0A         (let* ((cond (vl-nth rest 0))\0A                (bp1 (vc-parse-bpart (vc-drop rest 2)))\0A                (t1 (vl-nth bp1 0)) (a1 (vl-nth bp1 1)) (rem (vl-nth bp1 2)))\0A           (if (and (pair? rem) (equal (car rem) \22,\22))\0A               (let* ((bp2 (vc-parse-bpart (cdr rem)))\0A                      (t2 (vl-nth bp2 0)) (a2 (vl-nth bp2 1))\0A                      (opargs (vl-append (vl-append (list cond) a1) a2)))\0A                 (vc-mk-op opname \22\22 \22\22 opargs\0A                   (list t1 t2 (vl-len a1) (vl-len a2))))\0A             (begin (set pv-veir-parse-error \22cond_br_syntax\22) ())))\0A       (begin (set pv-veir-parse-error \22cond_br_syntax\22) ())))\0A    ((equal opname \22func.return\22)\0A     (cond\0A       ((not (pair? rest)) (vc-mk-op opname \22\22 \22\22 () ()))\0A       ((and (= (vl-len rest) 3) (equal (vl-nth rest 1) \22:\22))\0A        (vc-mk-op opname \22\22 \22\22 (list (vl-nth rest 0)) (list (vl-nth rest 2))))\0A       (else (begin (set pv-veir-parse-error \22return_syntax\22) ()))))\0A    (else\0A     (begin (set pv-veir-parse-error (concat-strings \22unknown_op:\22 opname)) ()))))\0A\0A;; parser state\0A(define pv-veir-parsing false)\0A(define vc-p-name \22\22)\0A(define vc-p-params ())\0A(define vc-p-ret \22\22)\0A(define vc-p-blocks ())\0A(define vc-p-label \22\22)\0A(define vc-p-bparams ())\0A(define vc-p-ops ())\0A(define vc-p-path \22\22)\0A\0A(define-function vc-flush-block ()\0A  (if (> (string-length vc-p-label) 0)\0A      (let* ()\0A        (set vc-p-blocks (vl-append vc-p-blocks\0A          (list (vc-mk-blk vc-p-label vc-p-bparams vc-p-ops))))\0A        (set vc-p-label \22\22) (set vc-p-bparams ()) (set vc-p-ops ()))\0A    ()))\0A\0A(define-function vc-flush-function ()\0A  (vc-flush-block)\0A  (if (> (string-length vc-p-name) 0)\0A      (let* ()\0A        (set pv-veir-functions (vl-append pv-veir-functions\0A          (list (vc-mk-fn vc-p-name vc-p-params vc-p-ret vc-p-blocks))))\0A        (set vc-p-name \22\22) (set vc-p-params ()) (set vc-p-ret \22\22)\0A        (set vc-p-blocks ()))\0A    ()))\0A\0A(define-function vc-find-token (toks t)\0A  (let* ((cur toks) (i 0) (hit -1))\0A    (while (and (pair? cur) (< hit 0))\0A      (if (equal (car cur) t) (set hit i) ())\0A      (set cur (cdr cur)) (set i (+ i 1)))\0A    hit))\0A\0A(define-function vc-slice (xs a b)\0A  (let* ((cur xs) (i 0) (out ()))\0A    (while (and (pair? cur) (< i b))\0A      (if (>= i a) (set out (vl-append out (list (car cur)))) ())\0A      (set cur (cdr cur)) (set i (+ i 1)))\0A    out))\0A\0A(define-function vc-parse-line (ln)\0A  (let* ((txt (vl-trim ln)))\0A    (if (or (= (string-length txt) 0)\0A            (and (>= (string-length txt) 2) (= (string-at txt 0) 47) (= (string-at txt 1) 47)))\0A        ()\0A        (let* ((toks (vc-tokenize txt)) (first (if (pair? toks) (car toks) \22\22)))\0A          (cond\0A            ((equal first \22func\22)\0A             (if pv-veir-parsing (set pv-veir-parse-error \22missing_closing_brace\22) ())\0A             (let* ((name-tok (vl-nth toks 1))\0A                    (name (vl-substr name-tok 1 (string-length name-tok)))\0A                    (lp (vc-find-token toks \22(\22)) (rp (vc-find-token toks \22)\22))\0A                    (ptoks (if (and (>= lp 0) (> rp lp)) (vc-slice toks (+ lp 1) rp) ()))\0A                    (params (vc-parse-params ptoks))\0A                    (arrow (vc-find-token toks \22->\22))\0A                    (ret (if (and (>= arrow 0) (< (+ arrow 1) (vl-len toks)))\0A                             (vl-nth toks (+ arrow 1)) \22\22)))\0A               (set vc-p-name name) (set vc-p-params params) (set vc-p-ret ret)\0A               (set vc-p-blocks ()) (set vc-p-label \22\22) (set vc-p-bparams ())\0A               (set vc-p-ops ()) (set pv-veir-parsing true)))\0A            ((and (> (string-length first) 0) (= (string-at first 0) 94))\0A             (vc-flush-block)\0A             (set vc-p-label first)\0A             (let* ((lp (vc-find-token toks \22(\22)) (rp (vc-find-token toks \22)\22)))\0A               (if (and (>= lp 0) (> rp lp))\0A                   (set vc-p-bparams (vc-parse-params (vc-slice toks (+ lp 1) rp)))\0A                 (set vc-p-bparams ()))))\0A            ((equal first \22}\22)\0A             (if pv-veir-parsing (vc-flush-function) ())\0A             (set pv-veir-parsing false))\0A            (else\0A             (if pv-veir-parsing\0A                 (let* ((has-assign (and (pair? toks) (pair? (cdr toks))\0A                                         (equal (vl-nth toks 1) \22=\22)))\0A                        (res (if has-assign (vl-nth toks 0) \22\22))\0A                        (opname (if has-assign (if (pair? (cdr (cdr toks)))\0A                                                   (vl-nth toks 2) \22\22) (vl-nth toks 0)))\0A                        (rest (vc-drop toks (if has-assign 3 1)))\0A                        (op (vc-parse-op res opname rest)))\0A                   (if (pair? op)\0A                       (set vc-p-ops (vl-append vc-p-ops (list op)))\0A                     ())))\0A              ))))))\0A\0A(define-function vc-parse-file (path)\0A  (set pv-veir-functions ()) (set pv-veir-parse-error \22\22)\0A  (set pv-veir-current-path path)\0A  (set vc-p-name \22\22) (set vc-p-params ()) (set vc-p-ret \22\22)\0A  (set vc-p-blocks ()) (set vc-p-label \22\22) (set vc-p-bparams ())\0A  (set vc-p-ops ()) (set pv-veir-parsing false)\0A  (let* ((lines (vl-lines (vl-read-file path))) (cur lines))\0A    (while (pair? cur)\0A      (vc-parse-line (car cur))\0A      (set cur (cdr cur))))\0A  (if pv-veir-parsing\0A      (begin (set pv-veir-parse-error \22missing_closing_brace\22)\0A             (set pv-veir-parsing false)) ())\0A  (if (> (string-length pv-veir-parse-error) 0)\0A      (list 'error pv-veir-parse-error)\0A    (list 'ok pv-veir-functions)))\0A\0A;; ---------- printer ----------\0A(define-function vc-param-lines (ps)\0A  (if (not (pair? ps)) \22\22\0A      (let* ((out \22\22) (cur ps) (first true))\0A        (while (pair? cur)\0A          (let* ((p (car cur)) (id (vl-nth p 0)) (ty (vl-nth p 1)))\0A            (if first (set first false) (set out (concat-strings out \22, \22)))\0A            (set out (concat-strings out id \22: \22 ty)))\0A          (set cur (cdr cur)))\0A        out)))\0A\0A(define-function vc-join-comma (xs)\0A  (let* ((out \22\22) (cur xs) (first true))\0A    (while (pair? cur)\0A      (if first (set first false) (set out (concat-strings out \22, \22)))\0A      (set out (concat-strings out (car cur)))\0A      (set cur (cdr cur)))\0A    out))\0A\0A(define-function vc-op-line (o)\0A  (let* ((name (vc-op-name o)) (res (vc-op-res o)) (rt (vc-op-rtype o))\0A         (args (vc-op-operands o)) (attrs (vc-op-attrs o))\0A         (pre (if (> (string-length res) 0) (concat-strings res \22 = \22) \22\22))\0A         (lhs (concat-strings pre name \22 \22)))\0A    (cond\0A      ((equal name \22arith.constant\22)\0A       (concat-strings lhs (number->string (vl-nth attrs 0)) \22 : \22 rt))\0A      ((or (equal name \22arith.addi\22) (equal name \22arith.subi\22)\0A           (equal name \22arith.muli\22) (equal name \22arith.divsi\22))\0A       (concat-strings lhs (vl-nth args 0) \22, \22 (vl-nth args 1) \22 : \22 rt))\0A      ((equal name \22arith.cmpi\22)\0A       (concat-strings lhs (vl-nth attrs 0) \22, \22 (vl-nth args 0) \22, \22\0A         (vl-nth args 1) \22 : \22 (vl-nth attrs 1)))\0A      ((equal name \22cf.br\22)\0A       (if (pair? args)\0A           (concat-strings lhs (vl-nth attrs 0) \22(\22 (vc-join-comma args) \22)\22)\0A         (concat-strings lhs (vl-nth attrs 0))))\0A      ((equal name \22cf.cond_br\22)\0A       (let* ((t1 (vl-nth attrs 0)) (t2 (vl-nth attrs 1))\0A              (nt (vl-nth attrs 2)) (nf (vl-nth attrs 3))\0A              (targs (vc-slice args 1 (+ 1 nt)))\0A              (fargs (vc-slice args (+ 1 nt) (+ 1 nt nf)))\0A              (s1 (if (pair? targs)\0A                      (concat-strings t1 \22(\22 (vc-join-comma targs) \22)\22) t1))\0A              (s2 (if (pair? fargs)\0A                      (concat-strings t2 \22(\22 (vc-join-comma fargs) \22)\22) t2)))\0A         (concat-strings lhs (vl-nth args 0) \22, \22 s1 \22, \22 s2)))\0A      ((equal name \22func.return\22)\0A       (if (pair? args)\0A           (concat-strings lhs (vl-nth args 0) \22 : \22 (vl-nth attrs 0))\0A         lhs))\0A      (else (concat-strings lhs \22?\22)))))\0A\0A(define-function vc-block-lines (b)\0A  (let* ((label (vc-blk-label b)) (params (vc-blk-params b))\0A         (ops (vc-blk-ops b))\0A         (hdr (if (pair? params)\0A                  (concat-strings label \22(\22 (vc-param-lines params) \22):\22)\0A                (concat-strings label \22:\22)))\0A         (out (list hdr)) (cur ops))\0A    (while (pair? cur)\0A      (set out (vl-append out (list (concat-strings \22  \22 (vc-op-line (car cur))))))\0A      (set cur (cdr cur)))\0A    out))\0A\0A(define-function vc-func-lines (f)\0A  (let* ((name (vc-fn-name f)) (params (vc-fn-params f))\0A         (ret (vc-fn-ret f)) (blocks (vc-fn-blocks f))\0A         (hdr (if (> (string-length ret) 0)\0A                  (concat-strings \22func @\22 name \22(\22 (vc-param-lines params) \22) -> \22 ret \22 {\22)\0A                (concat-strings \22func @\22 name \22(\22 (vc-param-lines params) \22) {\22)))\0A         (out (list hdr)) (cur blocks))\0A    (while (pair? cur)\0A      (set out (vl-append out (vc-block-lines (car cur))))\0A      (set cur (cdr cur)))\0A    (vl-append out (list \22}\22))))\0A\0A(define-function vc-print-text ()\0A  (let* ((lines ()) (cur pv-veir-functions))\0A    (while (pair? cur)\0A      (set lines (vl-append lines (vc-func-lines (car cur))))\0A      (set cur (cdr cur)))\0A    (vl-join lines (vl-char->string 10))))\0A\0A(define-function vc-print-file (path)\0A  (let* ((txt (vc-print-text)))\0A    (vl-write-file path (concat-strings txt (vl-char->string 10)))\0A    path))\0A\0A;; ---------- verifier ----------\0A(define-function vc-type-ok? (t)\0A  (or (equal t \22i1\22) (equal t \22i32\22) (equal t \22i64\22)))\0A\0A(define-function vc-set-union (a b)\0A  (let* ((out a) (cur b))\0A    (while (pair? cur)\0A      (if (not (vl-member? (car cur) out)) (set out (vl-append out (list (car cur)))) ())\0A      (set cur (cdr cur)))\0A    out))\0A(define-function vc-set-inter (a b)\0A  (let* ((out ()) (cur a))\0A    (while (pair? cur)\0A      (if (vl-member? (car cur) b) (set out (vl-append out (list (car cur)))) ())\0A      (set cur (cdr cur)))\0A    out))\0A(define-function vc-set-eq (a b)\0A  (and (not (pair? (vl-filter (lambda (x) (not (vl-member? x b))) a)))\0A       (not (pair? (vl-filter (lambda (x) (not (vl-member? x a))) b)))))\0A\0A(define-function vc-def-find (id defs)\0A  (let* ((cur defs) (hit ()))\0A    (while (and (pair? cur) (not (pair? hit)))\0A      (if (equal id (car (car cur))) (set hit (car cur)) ())\0A      (set cur (cdr cur))) hit))\0A(define-function vc-def-add (id ty blk pos defs)\0A  (if (= (string-length id) 0) defs\0A      (if (vc-def-find id defs)\0A          (begin (set pv-veir-verify-error (concat-strings \22duplicate_def:\22 id)) defs)\0A        (vl-append defs (list (list id ty blk pos))))))\0A(define-function vc-block-find (label blocks)\0A  (let* ((cur blocks) (hit ()))\0A    (while (and (pair? cur) (not (pair? hit)))\0A      (if (equal label (vc-blk-label (car cur))) (set hit (car cur)) ())\0A      (set cur (cdr cur))) hit))\0A\0A(define-function vc-preds-put (label pred preds)\0A  (let* ((cur preds) (out ()) (done false))\0A    (while (pair? cur)\0A      (if (equal label (car (car cur)))\0A          (begin (set out (vl-append out\0A                   (list (list label (vl-append (vl-nth (car cur) 1) (list pred))))))\0A                 (set done true))\0A        (set out (vl-append out (list (car cur)))))\0A      (set cur (cdr cur)))\0A    (if done out (vl-append out (list (list label (list pred)))))))\0A\0A(define-function vc-dom-step (b entry preds dom)\0A  (if (equal b entry) (list b)\0A      (let* ((pl (vl-nth (vl-assoc b preds) 1)))\0A        (if (not (pair? pl)) (list b)\0A            (let* ((acc (vl-nth (vl-assoc (car pl) dom) 1))\0A                  (pc (cdr pl)))\0A              (while (pair? pc)\0A                (set acc (vc-set-inter acc (vl-nth (vl-assoc (car pc) dom) 1)))\0A                (set pc (cdr pc)))\0A              (if (vl-member? b acc) acc (vl-append acc (list b))))))))\0A\0A(define-function vc-dominators (labels preds)\0A  (set pv-veir-verify-error \22\22)\0A  (let* ((entry (if (pair? labels) (car labels) \22\22))\0A        (dom ()) (cur labels) (iter 0) (changed true))\0A    (while (pair? cur)\0A      (if (equal (car cur) entry)\0A          (set dom (vl-append dom (list (list (car cur) (list (car cur))))))\0A        (set dom (vl-append dom (list (list (car cur) labels)))))\0A      (set cur (cdr cur)))\0A    (while (and changed (< iter (+ (vl-len labels) 4)))\0A      (set changed false)\0A      (let* ((bcur labels) (newdom ()))\0A        (while (pair? bcur)\0A          (let* ((b (car bcur))\0A                 (old (vl-nth (vl-assoc b dom) 1))\0A                 (nd (vc-dom-step b entry preds dom)))\0A            (if (not (vc-set-eq old nd)) (set changed true) ())\0A            (set newdom (vl-append newdom (list (list b nd)))))\0A          (set bcur (cdr bcur)))\0A        (set dom newdom))\0A      (set iter (+ iter 1)))\0A    (if changed (set pv-veir-verify-error \22dominator_no_converge\22) ())\0A    dom))\0A\0A(define-function vc-op-terminator? (name)\0A  (or (equal name \22cf.br\22) (equal name \22cf.cond_br\22) (equal name \22func.return\22)))\0A\0A(define-function vc-branch-types-ok (args bps defs)\0A  (if (not (= (vl-len args) (vl-len bps))) false\0A      (let* ((ac args) (bc bps) (ok true))\0A        (while (and (pair? ac) (pair? bc) ok)\0A          (let* ((d (vc-def-find (car ac) defs))\0A                (bp (car bc)))\0A            (if (not (and (pair? d) (equal (vl-nth d 1) (vl-nth bp 1))))\0A                (set ok false) ()))\0A          (set ac (cdr ac)) (set bc (cdr bc)))\0A        ok)))\0A\0A(define-function vc-verify-function (f)\0A  (let* ((name (vc-fn-name f)) (params (vc-fn-params f)) (ret (vc-fn-ret f))\0A         (blocks (vc-fn-blocks f)))\0A    (if (not (pair? blocks))\0A        (set pv-veir-verify-error \22no_blocks\22)\0A      (let* ((entry (vc-blk-label (car blocks)))\0A            (labels ()) (defs ()) (preds ()) (total-ops 0))\0A        ;; params\0A        (let* ((cur params))\0A          (while (pair? cur)\0A            (let* ((p (car cur)))\0A              (if (not (vc-type-ok? (vl-nth p 1))) (set pv-veir-verify-error \22bad_type\22))\0A              (set defs (vc-def-add (vl-nth p 0) (vl-nth p 1) entry -1 defs)))\0A            (set cur (cdr cur))))\0A        (if (and (> (string-length ret) 0) (not (vc-type-ok? ret)))\0A            (set pv-veir-verify-error \22bad_return_type\22) ())\0A        ;; labels, block params, defs\0A        (let* ((bcur blocks) (blen (vl-len blocks)))\0A          (while (pair? bcur)\0A            (let* ((b (car bcur)) (lbl (vc-blk-label b)) (bparams (vc-blk-params b))\0A                   (ops (vc-blk-ops b)))\0A              (if (vl-member? lbl labels)\0A                  (set pv-veir-verify-error (concat-strings \22duplicate_block:\22 lbl))\0A                (set labels (vl-append labels (list lbl))))\0A              (let* ((pcur bparams))\0A                (while (pair? pcur)\0A                  (let* ((p (car pcur)))\0A                    (if (not (vc-type-ok? (vl-nth p 1))) (set pv-veir-verify-error \22bad_block_arg_type\22))\0A                    (set defs (vc-def-add (vl-nth p 0) (vl-nth p 1) lbl -1 defs)))\0A                  (set pcur (cdr pcur))))\0A              (let* ((ocur ops) (oi 0))\0A                (while (pair? ocur)\0A                  (let* ((o (car ocur)))\0A                    (if (> (string-length (vc-op-res o)) 0)\0A                        (set defs (vc-def-add (vc-op-res o) (vc-op-rtype o) lbl oi defs)) ())\0A                    (let* ((nm (vc-op-name o)))\0A                      (if (and (vc-op-terminator? nm) (not (equal nm \22func.return\22)))\0A                          (let* ((attrs (vc-op-attrs o))\0A                                 (targets (if (equal nm \22cf.br\22) (list (vl-nth attrs 0))\0A                                            (list (vl-nth attrs 0) (vl-nth attrs 1)))))\0A                            (while (pair? targets)\0A                              (set preds (vc-preds-put (car targets) lbl preds))\0A                              (set targets (cdr targets)))) ()))\0A                    (set oi (+ oi 1)))\0A                  (set ocur (cdr ocur)))))\0A            (set bcur (cdr bcur))))\0A        ;; reachability / preds init\0A        (let* ((lbls labels))\0A          (while (pair? lbls)\0A            (if (not (pair? (vl-assoc (car lbls) preds)))\0A                (set preds (vl-append preds (list (list (car lbls) ())))) ())\0A            (set lbls (cdr lbls))))\0A        (let* ((dom (vc-dominators labels preds)))\0A          ;; verify op bodies in order\0A          (let* ((bcur blocks))\0A            (while (pair? bcur)\0A              (let* ((b (car bcur)) (lbl (vc-blk-label b)) (ops (vc-blk-ops b))\0A                     (oplen (vl-len ops)) (ocur ops) (oi 0))\0A                (while (pair? ocur)\0A                  (let* ((o (car ocur)) (nm (vc-op-name o)) (res (vc-op-res o))\0A                         (rt (vc-op-rtype o)) (args (vc-op-operands o)) (attrs (vc-op-attrs o))\0A                         (term (vc-op-terminator? nm)))\0A                    (if (and term (< oi (- oplen 1)))\0A                        (set pv-veir-verify-error \22terminator_not_last\22))\0A                    (if (and (not term) (= oi (- oplen 1)))\0A                        (set pv-veir-verify-error \22missing_terminator\22))\0A                    ;; operand definition & dominance\0A                    (let* ((acur args))\0A                      (while (pair? acur)\0A                        (let* ((def (vc-def-find (car acur) defs)))\0A                          (if (not (pair? def))\0A                              (set pv-veir-verify-error\0A                                (concat-strings \22undefined_operand:\22 (car acur)))\0A                            (let* ((db (vl-nth def 2)) (dp (vl-nth def 3)))\0A                              (if (equal db lbl)\0A                                  (if (>= dp oi)\0A                                      (set pv-veir-verify-error \22use_before_def\22) ())\0A                                (if (not (vl-member? db (vl-nth (vl-assoc lbl dom) 1)))\0A                                    (set pv-veir-verify-error \22dominance\22) ())))))\0A                        (set acur (cdr acur))))\0A                    (cond\0A                      ((equal nm \22arith.constant\22)\0A                       (if (or (= (string-length res) 0) (not (vc-type-ok? rt))\0A                               (not (= (vl-len args) 0)))\0A                           (set pv-veir-verify-error \22constant_bad\22) ()))\0A                      ((or (equal nm \22arith.addi\22) (equal nm \22arith.subi\22)\0A                           (equal nm \22arith.muli\22) (equal nm \22arith.divsi\22))\0A                       (if (or (= (string-length res) 0) (not (vc-type-ok? rt))\0A                               (not (= (vl-len args) 2)))\0A                           (set pv-veir-verify-error \22binop_shape\22) ())\0A                       (let* ((a1 (vc-def-find (vl-nth args 0) defs))\0A                             (a2 (vc-def-find (vl-nth args 1) defs)))\0A                         (if (and (pair? a1) (pair? a2)\0A                                  (not (and (equal (vl-nth a1 1) rt) (equal (vl-nth a2 1) rt))))\0A                             (set pv-veir-verify-error \22binop_type\22) ())))\0A                      ((equal nm \22arith.cmpi\22)\0A                       (if (or (= (string-length res) 0) (not (equal rt \22i1\22))\0A                               (not (= (vl-len args) 2))\0A                               (not (vl-member? (vl-nth attrs 0)\0A                                     (list \22eq\22 \22ne\22 \22slt\22 \22sle\22 \22sgt\22 \22sge\22))))\0A                           (set pv-veir-verify-error \22cmpi_bad\22) ())\0A                       (let* ((a1 (vc-def-find (vl-nth args 0) defs))\0A                             (a2 (vc-def-find (vl-nth args 1) defs))\0A                             (ty (vl-nth attrs 1)))\0A                         (if (and (pair? a1) (pair? a2)\0A                                  (not (and (equal (vl-nth a1 1) ty) (equal (vl-nth a2 1) ty)\0A                                            (vc-type-ok? ty))))\0A                             (set pv-veir-verify-error \22cmpi_type\22) ())))\0A                      ((equal nm \22cf.br\22)\0A                       (if (or (> (string-length res) 0)\0A                               (not (vl-member? (vl-nth attrs 0) labels)))\0A                           (set pv-veir-verify-error \22br_bad\22)\0A                         (let* ((tgt (vl-nth attrs 0))\0A                                (blk (vc-block-find tgt blocks))\0A                                (bps (vc-blk-params blk)))\0A                           (if (not (= (vl-len args) (vl-len bps)))\0A                               (set pv-veir-verify-error \22branch_arity\22)\0A                             (if (not (vc-branch-types-ok args bps defs))\0A                                 (set pv-veir-verify-error \22branch_type\22) ())))))\0A                      ((equal nm \22cf.cond_br\22)\0A                       (let* ((t1 (vl-nth attrs 0)) (t2 (vl-nth attrs 1))\0A                              (nt (vl-nth attrs 2)) (nf (vl-nth attrs 3)))\0A                         (if (or (> (string-length res) 0)\0A                                 (not (vl-member? t1 labels))\0A                                 (not (vl-member? t2 labels))\0A                                 (not (= (vl-len args) (+ 1 nt nf))))\0A                             (set pv-veir-verify-error \22cond_br_bad\22)\0A                           (begin\0A                             (let* ((cd (vc-def-find (vl-nth args 0) defs)))\0A                               (if (or (not (pair? cd)) (not (equal (vl-nth cd 1) \22i1\22)))\0A                                   (set pv-veir-verify-error \22cond_type\22) ()))\0A                             (let* ((targs (vc-slice args 1 (+ 1 nt)))\0A                                    (fargs (vc-slice args (+ 1 nt) (+ 1 nt nf)))\0A                                    (b1 (vc-block-find t1 blocks))\0A                                    (b2 (vc-block-find t2 blocks))\0A                                    (p1 (vc-blk-params b1))\0A                                    (p2 (vc-blk-params b2)))\0A                               (if (or (not (= (vl-len targs) (vl-len p1)))\0A                                       (not (= (vl-len fargs) (vl-len p2))))\0A                                   (set pv-veir-verify-error \22branch_arity\22)\0A                                 (if (or (not (vc-branch-types-ok targs p1 defs))\0A                                         (not (vc-branch-types-ok fargs p2 defs)))\0A                                     (set pv-veir-verify-error \22branch_type\22) ())))))))\0A                      ((equal nm \22func.return\22)\0A                       (if (> (string-length res) 0) (set pv-veir-verify-error \22return_res\22) ())\0A                       (if (= (string-length ret) 0)\0A                           (if (pair? args) (set pv-veir-verify-error \22void_return_value\22) ())\0A                         (if (not (= (vl-len args) 1))\0A                             (set pv-veir-verify-error \22return_arity\22)\0A                           (let* ((d (vc-def-find (vl-nth args 0) defs)))\0A                             (if (or (not (pair? d)) (not (equal (vl-nth d 1) ret)))\0A                                 (set pv-veir-verify-error \22return_type\22) ())\0A                             (if (pair? attrs)\0A                                 (if (not (equal (vl-nth attrs 0) ret))\0A                                     (set pv-veir-verify-error \22return_attr_type\22) ())\0A                               ())))))\0A                      (else (set pv-veir-verify-error \22unknown_op\22)))\0A                    (set total-ops (+ total-ops 1)))\0A                  (set ocur (cdr ocur)) (set oi (+ oi 1))))\0A              (set bcur (cdr bcur))))\0A          total-ops)))))\0A\0A(define-function vc-verify-all ()\0A  (set pv-veir-verify-error \22\22)\0A  (let* ((cur pv-veir-functions) (nf 0) (nb 0) (no 0) (seen ()))\0A    (while (and (pair? cur) (= (string-length pv-veir-verify-error) 0))\0A      (let* ((f (car cur)) (fname (vc-fn-name f)) (n 0))\0A        (if (vl-member? fname seen)\0A            (set pv-veir-verify-error (concat-strings \22duplicate_function:\22 fname))\0A          (begin (set seen (vl-append seen (list fname)))\0A                 (set n (vc-verify-function f))))\0A        (set nf (+ nf 1))\0A        (set nb (+ nb (vl-len (vc-fn-blocks f))))\0A        (set no (+ no n)))\0A      (set cur (cdr cur)))\0A    (if (> (string-length pv-veir-verify-error) 0)\0A        (concat-strings \22irverify|error|\22 pv-veir-verify-error)\0A      (concat-strings \22irverify|ok|\22 (number->string (vl-len pv-veir-functions)) \22|\22\0A        (number->string nb) \22|\22 (number->string no)))))\0A\0A;; ---------- interpreter ----------\0A(define-function vc-env-get (env id)\0A  (let* ((cur env) (out ()))\0A    (while (and (pair? cur) (not (pair? out)))\0A      (if (equal id (car (car cur))) (set out (car cur)) ())\0A      (set cur (cdr cur)))\0A    (if (pair? out) (vl-nth out 1) ())))\0A(define-function vc-env-put (env id val)\0A  (let* ((cur env) (out ()) (done false))\0A    (while (pair? cur)\0A      (if (equal id (car (car cur)))\0A          (begin (set out (vl-append out (list (list id val)))) (set done true))\0A        (set out (vl-append out (list (car cur)))))\0A      (set cur (cdr cur)))\0A    (if done out (vl-append out (list (list id val))))))\0A\0A(define-function vc-truth (v)\0A  (if (or (equal v ()) (equal v false) (equal v 0)) false true))\0A(define-function vc-cmp (pred a b)\0A  (cond ((equal pred \22eq\22) (= a b))\0A        ((equal pred \22ne\22) (not (= a b)))\0A        ((equal pred \22slt\22) (< a b))\0A        ((equal pred \22sle\22) (<= a b))\0A        ((equal pred \22sgt\22) (> a b))\0A        ((equal pred \22sge\22) (>= a b))\0A        (else false)))\0A\0A(define-function vc-bind-block (env lbl blocks vals)\0A  (let* ((blk (vc-block-find lbl blocks))\0A        (bp ()) (vcur vals))\0A    (if (pair? blk)\0A        (begin\0A          (set bp (vc-blk-params blk))\0A          (while (and (pair? bp) (pair? vcur))\0A            (set env (vc-env-put env (vl-nth (car bp) 0) (car vcur)))\0A            (set bp (cdr bp)) (set vcur (cdr vcur)))\0A          env)\0A      env)))\0A\0A(define-function vc-run-fn (fname argtoks fuel)\0A  (let* ((cur pv-veir-functions) (f ()))\0A    (while (and (pair? cur) (not (pair? f)))\0A      (if (equal fname (vc-fn-name (car cur))) (set f (car cur)) ())\0A      (set cur (cdr cur)))\0A    (if (not (pair? f)) (list 'error (concat-strings \22unknown_function:\22 fname))\0A      (let* ((params (vc-fn-params f)) (blocks (vc-fn-blocks f)))\0A        (if (not (= (vl-len argtoks) (vl-len params)))\0A            (list 'error \22arity\22)\0A          (let* ((env ()) (pcur params) (acur argtoks))\0A            (while (pair? pcur)\0A              (set env (vc-env-put env (vl-nth (car pcur) 0)\0A                         (vc-parse-int (car acur))))\0A              (set pcur (cdr pcur)) (set acur (cdr acur)))\0A            (if (not (pair? blocks)) (list 'error \22no_blocks\22)\0A              (let* ((lbl (vc-blk-label (car blocks))) (pc 0) (steps 0)\0A                    (out ()) (done false))\0A                (while (and (< steps fuel) (not done))\0A                  (let* ((blk (vc-block-find lbl blocks)) (ops (vc-blk-ops blk)))\0A                    (if (or (not (pair? blk)) (>= pc (vl-len ops)))\0A                        (begin (set out (list 'error \22bad_pc\22)) (set done true))\0A                      (let* ((o (vl-nth ops pc)) (nm (vc-op-name o))\0A                             (res (vc-op-res o)) (args (vc-op-operands o))\0A                             (attrs (vc-op-attrs o)))\0A                        (cond\0A                          ((equal nm \22arith.constant\22)\0A                           (set env (vc-env-put env res (vl-nth attrs 0))) (set pc (+ pc 1)))\0A                          ((or (equal nm \22arith.addi\22) (equal nm \22arith.subi\22)\0A                               (equal nm \22arith.muli\22) (equal nm \22arith.divsi\22))\0A                           (let* ((a (vc-env-get env (vl-nth args 0)))\0A                                 (b (vc-env-get env (vl-nth args 1))))\0A                             (if (and (equal nm \22arith.divsi\22) (= b 0))\0A                                 (begin (set out (list 'ub \22div0\22)) (set done true))\0A                               (let* ((v (cond ((equal nm \22arith.addi\22) (+ a b))\0A                                              ((equal nm \22arith.subi\22) (- a b))\0A                                              ((equal nm \22arith.muli\22) (* a b))\0A                                              (else (/ a b)))))\0A                                 (set env (vc-env-put env res v)) (set pc (+ pc 1))))))\0A                          ((equal nm \22arith.cmpi\22)\0A                           (let* ((a (vc-env-get env (vl-nth args 0)))\0A                                 (b (vc-env-get env (vl-nth args 1))))\0A                             (set env (vc-env-put env res\0A                                (vc-cmp (vl-nth attrs 0) a b)))\0A                             (set pc (+ pc 1))))\0A                          ((equal nm \22cf.br\22)\0A                           (let* ((tgt (vl-nth attrs 0))\0A                                  (vals (vl-map (lambda (id) (vc-env-get env id)) args)))\0A                             (set env (vc-bind-block env tgt blocks vals))\0A                             (set lbl tgt) (set pc 0)))\0A                          ((equal nm \22cf.cond_br\22)\0A                           (let* ((c (vc-env-get env (vl-nth args 0)))\0A                                  (t1 (vl-nth attrs 0)) (t2 (vl-nth attrs 1))\0A                                  (nt (vl-nth attrs 2)) (nf (vl-nth attrs 3))\0A                                  (tgt (if (vc-truth c) t1 t2))\0A                                  (start (if (vc-truth c) 1 (+ 1 nt)))\0A                                  (cnt (if (vc-truth c) nt nf))\0A                                  (vals (vl-map (lambda (id) (vc-env-get env id))\0A                                          (vc-slice args start (+ start cnt)))))\0A                             (set env (vc-bind-block env tgt blocks vals))\0A                             (set lbl tgt) (set pc 0)))\0A                          ((equal nm \22func.return\22)\0A                           (if (pair? args)\0A                               (set out (list 'ok (vc-env-get env (vl-nth args 0))))\0A                             (set out (list 'ok 'void)))\0A                           (set done true))\0A                          (else (set out (list 'error \22unknown_op\22)) (set done true))))))\0A                    (set steps (+ steps 1)))\0A                (if (not done) (list 'fuel fuel)\0A                    (if (pair? out) out (list 'error \22ended\22)))))))))))\0A\0A;; ---------- fold pass ----------\0A(define-function vc-const-get (cs id)\0A  (let* ((cur cs) (hit ()) (i 0))\0A    (while (and (pair? cur) (not (pair? hit)))\0A      (if (equal id (car (car cur))) (set hit (car cur)) ())\0A      (set cur (cdr cur))) (if (pair? hit) (vl-nth hit 1) ())))\0A(define-function vc-const-put (cs id v)\0A  (if (vl-member? id (vl-map (lambda (x) (car x)) cs))\0A      (let* ((cur cs) (out ()))\0A        (while (pair? cur)\0A          (if (equal id (car (car cur)))\0A              (set out (vl-append out (list (list id v))))\0A            (set out (vl-append out (list (car cur)))))\0A          (set cur (cdr cur)))\0A        out)\0A    (vl-append cs (list (list id v)))))\0A\0A(define-function vc-cond-selected (args attrs c)\0A  (let* ((t1 (vl-nth attrs 0)) (t2 (vl-nth attrs 1))\0A         (nt (vl-nth attrs 2)) (nf (vl-nth attrs 3)))\0A    (if (vc-truth c)\0A        (list t1 (vc-slice args 1 (+ 1 nt)))\0A      (list t2 (vc-slice args (+ 1 nt) (+ 1 nt nf))))))\0A\0A(define-function vc-fold-block (b)\0A  (let* ((label (vc-blk-label b)) (bparams (vc-blk-params b))\0A         (ops (vc-blk-ops b)) (cur ops) (cs ()) (newops ()) (rw 0))\0A    (while (pair? cur)\0A      (let* ((o (car cur)) (nm (vc-op-name o)) (res (vc-op-res o))\0A             (rt (vc-op-rtype o)) (args (vc-op-operands o)) (attrs (vc-op-attrs o)))\0A        (cond\0A          ((equal nm \22arith.constant\22)\0A           (let* ((v (vl-nth attrs 0)))\0A             (set cs (vc-const-put cs res v))\0A             (set newops (vl-append newops (list o)))))\0A          ((or (equal nm \22arith.addi\22) (equal nm \22arith.subi\22)\0A               (equal nm \22arith.muli\22) (equal nm \22arith.divsi\22))\0A           (let* ((a (vc-const-get cs (vl-nth args 0)))\0A                 (bb (vc-const-get cs (vl-nth args 1))))\0A             (if (and (not (equal a ())) (not (equal bb ()))\0A                      (not (and (equal nm \22arith.divsi\22) (= bb 0))))\0A                 (let* ((v (cond ((equal nm \22arith.addi\22) (+ a bb))\0A                                ((equal nm \22arith.subi\22) (- a bb))\0A                                ((equal nm \22arith.muli\22) (* a bb))\0A                                (else (/ a bb)))))\0A                   (set newops (vl-append newops\0A                     (list (vc-mk-op \22arith.constant\22 res rt () (list v)))))\0A                   (set cs (vc-const-put cs res v))\0A                   (set rw (+ rw 1)))\0A               (set newops (vl-append newops (list o))))))\0A          ((equal nm \22arith.cmpi\22)\0A           (let* ((a (vc-const-get cs (vl-nth args 0)))\0A                 (bb (vc-const-get cs (vl-nth args 1))))\0A             (if (and (not (equal a ())) (not (equal bb ())))\0A                 (let* ((v (if (vc-cmp (vl-nth attrs 0) a bb) 1 0)))\0A                   (set newops (vl-append newops\0A                     (list (vc-mk-op \22arith.constant\22 res rt () (list v)))))\0A                   (set cs (vc-const-put cs res v))\0A                   (set rw (+ rw 1)))\0A               (set newops (vl-append newops (list o))))))\0A          ((equal nm \22cf.cond_br\22)\0A           (let* ((c (vc-const-get cs (vl-nth args 0))))\0A             (if (not (equal c ()))\0A                 (let* ((sel (vc-cond-selected args attrs c)))\0A                   (set newops (vl-append newops\0A                     (list (vc-mk-op \22cf.br\22 \22\22 \22\22 (vl-nth sel 1) (list (vl-nth sel 0))))))\0A                   (set rw (+ rw 1)))\0A               (set newops (vl-append newops (list o))))))\0A          (else (set newops (vl-append newops (list o))))))\0A      (set cur (cdr cur)))\0A    (list (vc-mk-blk label bparams newops) rw)))\0A\0A(define-function vc-reachable (blocks)\0A  (let* ((work (list (vc-blk-label (car blocks)))) (seen (list (vc-blk-label (car blocks)))))\0A    (while (pair? work)\0A      (let* ((lbl (car work)) (blk (vc-block-find lbl blocks))\0A             (ops (if (pair? blk) (vc-blk-ops blk) ()))\0A             (lastop (if (pair? ops) (vl-nth ops (- (vl-len ops) 1)) ())))\0A        (if (pair? lastop)\0A            (let* ((nm (vc-op-name lastop)) (attrs (vc-op-attrs lastop)))\0A              (if (equal nm \22cf.br\22)\0A                  (let* ((t (vl-nth attrs 0)))\0A                    (if (not (vl-member? t seen))\0A                        (begin (set seen (vl-append seen (list t)))\0A                               (set work (vl-append work (list t)))) ()))\0A                (if (equal nm \22cf.cond_br\22)\0A                    (let* ((t1 (vl-nth attrs 0)) (t2 (vl-nth attrs 1)))\0A                      (if (not (vl-member? t1 seen))\0A                          (begin (set seen (vl-append seen (list t1)))\0A                                 (set work (vl-append work (list t1)))) ())\0A                      (if (not (vl-member? t2 seen))\0A                          (begin (set seen (vl-append seen (list t2)))\0A                                 (set work (vl-append work (list t2)))) ()))\0A                  ())) ()))\0A        (set work (cdr work))))\0A    seen))\0A\0A(define-function vc-count-blocks (fs)\0A  (let* ((cur fs) (n 0))\0A    (while (pair? cur)\0A      (set n (+ n (vl-len (vc-fn-blocks (car cur)))))\0A      (set cur (cdr cur))) n))\0A(define-function vc-count-ops (fs)\0A  (let* ((cur fs) (n 0))\0A    (while (pair? cur)\0A      (let* ((bs (vc-fn-blocks (car cur))))\0A        (while (pair? bs)\0A          (set n (+ n (vl-len (vc-blk-ops (car bs)))))\0A          (set bs (cdr bs))))\0A      (set cur (cdr cur))) n))\0A\0A\0A(define-function vc-fold-all ()\0A  (let* ((cur pv-veir-functions) (out ()) (total 0))\0A    (while (pair? cur)\0A      (let* ((f (car cur)) (blocks (vc-fn-blocks f))\0A             (newblocks ()) (bcur blocks) (frw 0))\0A        (while (pair? bcur)\0A          (let* ((r (vc-fold-block (car bcur))))\0A            (set newblocks (vl-append newblocks (list (car r))))\0A            (set frw (+ frw (vl-nth r 1))))\0A          (set bcur (cdr bcur)))\0A        ;; prune unreachable blocks after branch folding\0A        (let* ((reach (vc-reachable newblocks)) (kept ()) (kcur newblocks))\0A          (while (pair? kcur)\0A            (if (vl-member? (vc-blk-label (car kcur)) reach)\0A                (set kept (vl-append kept (list (car kcur)))) ())\0A            (set kcur (cdr kcur)))\0A          (set newblocks kept))\0A        (set out (vl-append out\0A          (list (vc-mk-fn (vc-fn-name f) (vc-fn-params f) (vc-fn-ret f) newblocks))))\0A        (set total (+ total frw)))\0A      (set cur (cdr cur)))\0A    (set pv-veir-functions out)\0A    (list 'irfold (concat-strings (number->string total) \22|\22\0A      (number->string (vc-count-blocks out))))))\0A\0A\0A(define-function veir-parse-file (path) (vc-parse-file path))\0A(define-function veir-parse-text (text)\0A  (set pv-veir-functions ()) (set pv-veir-parse-error \22\22)\0A  (set vc-p-name \22\22) (set vc-p-params ()) (set vc-p-ret \22\22)\0A  (set vc-p-blocks ()) (set vc-p-label \22\22) (set vc-p-bparams ())\0A  (set vc-p-ops ()) (set pv-veir-parsing false)\0A  (let* ((cur (vl-lines text)))\0A    (while (pair? cur) (vc-parse-line (car cur)) (set cur (cdr cur))))\0A  (if pv-veir-parsing\0A      (begin (set pv-veir-parse-error \22missing_closing_brace\22)\0A             (set pv-veir-parsing false)) ())\0A  (if (> (string-length pv-veir-parse-error) 0)\0A      (list 'error pv-veir-parse-error) (list 'ok pv-veir-functions)))\0A(define-function veir-verify () (vc-verify-all))\0A(define-function veir-run (fname args fuel) (vc-run-fn fname args fuel))\0A(define-function veir-fold () (vc-fold-all))\0A(define-function veir-print-text () (vc-print-text))\0A(define-function veir-print-file (path) (vc-print-file path))\0A(define-function veir-status ()\0A  (list 'veir-status 'functions (vl-len pv-veir-functions)\0A        'blocks (vc-count-blocks pv-veir-functions)\0A        'ops (vc-count-ops pv-veir-functions)))\0A(define-function veir-reset ()\0A  (set pv-veir-functions ()) (set pv-veir-parse-error \22\22) (list 'veir-reset 'ok))\0A\00"
+@m_ostr1879 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 94917, ptr bitcast ([47459 x i8]* @m_cstr1878 to ptr) }}
+@m_cstr1880 = private unnamed_addr constant [19 x i8] c"source/veir-lang.l\00"
+@m_ostr1881 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1880 to ptr) }}
+@m_cstr1882 = private unnamed_addr constant [7099 x i8] c";;; veir-lang.l \E2\80\94 maru v0.0034 VeIR Language Dialect v0 (typed semantic frames)\0A(define *ln-ops* ())\0A(define *ln-slots* ())\0A(define *ln-seq* 0)\0A\0A(define-function ln-words (s)\0A  (let ((cur ()) (out ()))\0A    (string-do c s\0A      (if (or (and (>= c 48) (<= c 57)) (and (>= c 65) (<= c 90)) (and (>= c 97) (<= c 122)))\0A          (set cur (cons (if (and (>= c 65) (<= c 90)) (+ c 32) c) cur))\0A        (when (pair? cur)\0A          (set out (vl-append out (list (vl-chars->string (vl-rev cur)))))\0A          (set cur ()))))\0A    (when (pair? cur)\0A      (set out (vl-append out (list (vl-chars->string (vl-rev cur))))))\0A    out))\0A(define-function ln-has? (xs w)\0A  (let ((cur xs) (hit false))\0A    (while (and (pair? cur) (not hit))\0A      (if (equal (car cur) w) (set hit true) ())\0A      (set cur (cdr cur))) hit))\0A(define-function ln-has-any? (xs ws)\0A  (let ((cur ws) (hit false))\0A    (while (and (pair? cur) (not hit))\0A      (if (ln-has? xs (car cur)) (set hit true) ())\0A      (set cur (cdr cur))) hit))\0A(define-function ln-nth (xs n)\0A  (let ((cur xs) (i n))\0A    (while (and (pair? cur) (> i 0)) (set cur (cdr cur)) (set i (- i 1)))\0A    (if (pair? cur) (car cur) ())))\0A(define-function ln-op-put (name arity rtype)\0A  (let ((out ()) (cur *ln-ops*) (found false))\0A    (while (pair? cur)\0A      (if (equal (car (car cur)) name)\0A          (begin (set out (cons (list name arity rtype) out)) (set found true))\0A        (set out (cons (car cur) out)))\0A      (set cur (cdr cur)))\0A    (if found (set *ln-ops* (list-reverse out))\0A      (set *ln-ops* (cons (list name arity rtype) *ln-ops*))) name))\0A(define-form define-lang-op args `(ln-op-put ,@args))\0A(define-function ln-op-list () *ln-ops*)\0A(define-function ln-verb-of (toks)\0A  (cond ((ln-has-any? toks '(\22eat\22 \22ate\22 \22eaten\22)) \22eat\22)\0A        ((ln-has-any? toks '(\22drink\22 \22drank\22 \22drunk\22)) \22drink\22)\0A        ((ln-has-any? toks '(\22like\22 \22love\22)) \22like\22)\0A        ((ln-has-any? toks '(\22want\22 \22need\22)) \22want\22)\0A        ((ln-has-any? toks '(\22go\22 \22went\22)) \22go\22)\0A        ((ln-has-any? toks '(\22tell\22 \22told\22 \22say\22 \22said\22)) \22tell\22)\0A        (else \22none\22)))\0A(define-function ln-intent-of (toks)\0A  (cond ((ln-has-any? toks '(\22hey\22 \22hi\22 \22hello\22)) \22greeting\22)\0A        ((ln-has-any? toks '(\22what\22 \22which\22 \22who\22 \22where\22 \22when\22 \22how\22)) \22query\22)\0A        (else \22statement\22)))\0A(define-function ln-time-of (toks)\0A  (cond ((ln-has-any? toks '(\22yesterday\22 \22last\22 \22ago\22 \22before\22)) \22past\22)\0A        ((ln-has-any? toks '(\22tomorrow\22 \22next\22)) \22future\22)\0A        ((ln-has-any? toks '(\22now\22 \22today\22)) \22present\22)\0A        (else \22none\22)))\0A(define-function ln-object-of (toks verb)\0A  (let ((cur toks) (last \22any\22) (hit false))\0A    (while (pair? cur)\0A      (let ((w (car cur)))\0A        (cond\0A          ((or (equal w verb) (equal (ln-verb-of (list w)) verb)) (set hit true))\0A          ((and hit (not (ln-has-any? (list w) '(\22yesterday\22 \22today\22 \22now\22 \22last\22 \22next\22 \22ago\22\0A                                                  \22i\22 \22you\22 \22me\22 \22my\22 \22your\22 \22not\22 \22never\22 \22no\22\0A                                                  \22did\22 \22do\22 \22does\22 \22was\22 \22were\22 \22is\22 \22are\22 \22a\22 \22an\22 \22the\22\0A                                                  \22what\22 \22which\22 \22who\22 \22where\22 \22when\22 \22how\22 \22and\22 \22or\22 \22to\22 \22for\22))))\0A           (set last w))\0A          (else ())))\0A      (set cur (cdr cur)))\0A    last))\0A(define-function ln-parse-tokens (toks)\0A  (let* ((verb (ln-verb-of toks)) (intent (ln-intent-of toks))\0A         (actor (if (ln-has-any? toks '(\22you\22 \22your\22)) \22agent\22 \22user\22))\0A         (time (ln-time-of toks)) (neg (if (ln-has-any? toks '(\22not\22 \22never\22 \22no\22)) 1 0))\0A         (obj (ln-object-of toks verb))\0A         (id (begin (set *ln-seq* (+ *ln-seq* 1)) *ln-seq*))\0A         (bind (list (list \22obj\22 obj))))\0A    (list 'ln-frame id intent actor verb obj time neg bind)))\0A(define-function ln-check-frame (f)\0A  (if (not (and (pair? f) (= (list-length f) 9) (equal (car f) 'ln-frame)))\0A      \22lnverify|error|bad_arity\22\0A    (let* ((id (ln-nth f 1)) (intent (ln-nth f 2)) (actor (ln-nth f 3))\0A           (verb (ln-nth f 4)) (obj (ln-nth f 5)) (time (ln-nth f 6))\0A           (neg (ln-nth f 7)) (bind (ln-nth f 8)))\0A      (cond\0A        ((not (and (long? id) (>= id 0))) \22lnverify|error|bad_id\22)\0A        ((not (ln-has-any? (list intent) '(\22statement\22 \22query\22 \22request\22 \22greeting\22 \22recall\22))) \22lnverify|error|bad_intent\22)\0A        ((not (ln-has-any? (list actor) '(\22user\22 \22agent\22))) \22lnverify|error|bad_actor\22)\0A        ((not (ln-has-any? (list verb) '(\22eat\22 \22drink\22 \22like\22 \22want\22 \22go\22 \22tell\22 \22none\22))) \22lnverify|error|bad_verb\22)\0A        ((not (and (string? obj) (> (string-length obj) 0))) \22lnverify|error|bad_object\22)\0A        ((not (ln-has-any? (list time) '(\22past\22 \22present\22 \22future\22 \22none\22))) \22lnverify|error|bad_time\22)\0A        ((not (or (= neg 0) (= neg 1))) \22lnverify|error|bad_neg\22)\0A        ((not (pair? bind)) \22lnverify|error|bad_binding\22)\0A        (else \22lnverify|ok\22)))))\0A(define-function ln-cert (f)\0A  (if (equal (ln-check-frame f) \22lnverify|ok\22)\0A      (list 'ln-cert (ln-nth f 1) (ln-nth f 2) (ln-nth f 4) (ln-nth f 5)\0A            (ln-nth f 6) (ln-nth f 7))\0A    ()))\0A(define-function ln-verify-cert (f cert)\0A  (if (not (equal (ln-check-frame f) \22lnverify|ok\22)) \22cert-error|bad_frame\22\0A    (if (not (and (pair? cert) (= (list-length cert) 7) (equal (car cert) 'ln-cert))) \22cert-error|bad_shape\22\0A      (if (and (equal (ln-nth cert 1) (ln-nth f 1))\0A               (equal (ln-nth cert 2) (ln-nth f 2))\0A               (equal (ln-nth cert 3) (ln-nth f 4))\0A               (equal (ln-nth cert 4) (ln-nth f 5))\0A               (equal (ln-nth cert 5) (ln-nth f 6))\0A               (equal (ln-nth cert 6) (ln-nth f 7)))\0A          \22cert-ok\22\0A        \22cert-error|field_mismatch\22))))\0A(define-function ln-emit (f)\0A  (if (not (equal (ln-check-frame f) \22lnverify|ok\22))\0A      (list 'abstain (concat-strings \22reason=\22 (ln-check-frame f)))\0A    (let ((cert (ln-cert f)))\0A      (list 'action\0A        (concat-strings \22kind=answer|intent=\22 (ln-nth f 2)\0A          \22|actor=\22 (ln-nth f 3) \22|verb=\22 (ln-nth f 4)\0A          \22|object=\22 (ln-nth f 5) \22|time=\22 (ln-nth f 6)\0A          \22|neg=\22 (number->string (ln-nth f 7))\0A          \22|cert=\22 (ln-verify-cert f cert))\0A        cert))))\0A(define-function ln-slot-put (name val)\0A  (let ((out ()) (cur *ln-slots*) (found false))\0A    (while (pair? cur)\0A      (if (equal (car (car cur)) name)\0A          (begin (set out (cons (list name val) out)) (set found true))\0A        (set out (cons (car cur) out)))\0A      (set cur (cdr cur)))\0A    (if found (set *ln-slots* (list-reverse out))\0A      (set *ln-slots* (cons (list name val) *ln-slots*)))\0A    (list 'lnwrite name val)))\0A(define-function ln-slot-read (name)\0A  (let ((cur *ln-slots*) (hit \22none\22) (done false))\0A    (while (and (pair? cur) (not done))\0A      (if (equal (car (car cur)) name) (begin (set hit (car (cdr (car cur)))) (set done true)) ())\0A      (set cur (cdr cur)))\0A    (list 'lnread name hit)))\0A(define-function ln-slot-retract (name)\0A  (let ((cur *ln-slots*) (out ()))\0A    (while (pair? cur)\0A      (if (not (equal (car (car cur)) name)) (set out (cons (car cur) out)) ())\0A      (set cur (cdr cur)))\0A    (set *ln-slots* (list-reverse out))\0A    (list 'lnretract name)))\0A\00"
+@m_ostr1883 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 14197, ptr bitcast ([7099 x i8]* @m_cstr1882 to ptr) }}
+@m_cstr1884 = private unnamed_addr constant [19 x i8] c"source/veir-meta.l\00"
+@m_ostr1885 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1884 to ptr) }}
+@m_cstr1886 = private unnamed_addr constant [32332 x i8] c";;; veir-meta.l \E2\80\94 maru v0.0030 VeIR metaprogramming layer\0A;;; Declarative op registry + programmatic builder/lowering + pass pipeline\0A;;; + certified fold pass. Loaded after veir-ir.l; core veir-ir.l unchanged.\0A\0A(define *vm-ops* ())\0A(define *vm-passes* ())\0A(define *vm-last-cert* ())\0A(define *vm-status* \22\22)\0A(define *vm-fresh-counter* 0)\0A(define-function vm-fresh-reset () (set *vm-fresh-counter* 0))\0A(define-function vm-fresh ()\0A  (set *vm-fresh-counter* (+ *vm-fresh-counter* 1))\0A  (concat-strings \22%vm_f\22 (number->string *vm-fresh-counter*)))\0A\0A(define-function vm-assoc (k xs)\0A  (let ((cur xs) (out ()))\0A    (while (and (pair? cur) (not (pair? out)))\0A      (if (equal k (car (car cur))) (set out (car cur)) ())\0A      (set cur (cdr cur)))\0A    out))\0A\0A(define-function vm-op-put (name arity kind)\0A  (let ((out ()) (cur *vm-ops*) (found false))\0A    (while (pair? cur)\0A      (if (equal name (car (car cur)))\0A          (begin (set out (cons (list name arity kind) out)) (set found true))\0A        (set out (cons (car cur) out)))\0A      (set cur (cdr cur)))\0A    (if found\0A        (set *vm-ops* (list-reverse out))\0A      (set *vm-ops* (cons (list name arity kind) *vm-ops*)))\0A    name))\0A\0A(define-form define-veir-op args `(vm-op-put ,@args))\0A(define-function vm-register-op (name arity kind) (vm-op-put name arity kind))\0A(define-function vm-op-count () (list-length *vm-ops*))\0A(define-function vm-op-list () *vm-ops*)\0A(define-function vm-op-lookup (name) (vm-assoc name *vm-ops*))\0A\0A;;; ---------- programmatic IR builder ----------\0A(define-function vm-op-const (res rtype val)\0A  (vc-mk-op \22arith.constant\22 res rtype () (list val)))\0A(define-function vm-op-bin (opname res rtype a b)\0A  (vc-mk-op opname res rtype (list a b) ()))\0A(define-function vm-op-meta (name res rtype args)\0A  (vc-mk-op name res rtype args ()))\0A(define-function vm-mk-block (label params ops) (vc-mk-blk label params ops))\0A(define-function vm-build-fn (name params ret blocks)\0A  (vc-mk-fn name params ret blocks))\0A(define-function vm-op-br (target args)\0A  (vc-mk-op \22cf.br\22 \22\22 \22\22 args (list target)))\0A(define-function vm-op-cond-br (cond a1 t1 a2 t2)\0A  (vc-mk-op \22cf.cond_br\22 \22\22 \22\22 (vl-append (list cond) (vl-append a1 a2))\0A            (list t1 t2 (list-length a1) (list-length a2))))\0A(define-function vm-op-return (args rtype)\0A  (if (pair? args)\0A      (vc-mk-op \22func.return\22 \22\22 \22\22 args (list rtype))\0A    (vc-mk-op \22func.return\22 \22\22 \22\22 () ())))\0A\0A(define-function vm-install-functions (fns)\0A  (set pv-veir-functions fns)\0A  (set pv-veir-parse-error \22\22)\0A  (set pv-veir-verify-error \22\22)\0A  (list 'vm-install (list-length fns)))\0A\0A;;; lowering registered meta ops to core VeIR operations ----------\0A(define-function vm-core-op? (nm)\0A  (or (equal nm \22arith.constant\22) (equal nm \22arith.addi\22)\0A      (equal nm \22arith.subi\22) (equal nm \22arith.muli\22)\0A      (equal nm \22arith.divsi\22) (equal nm \22arith.cmpi\22)\0A      (equal nm \22cf.br\22) (equal nm \22cf.cond_br\22)\0A      (equal nm \22func.return\22)))\0A(define-function vm-lower-op (o)\0A  ;; returns (list lowered-ops error-string)\0A  (let* ((nm (vc-op-name o)) (res (vc-op-res o)) (rt (vc-op-rtype o))\0A         (args (vc-op-operands o)) (spec (vm-op-lookup nm)))\0A    (if (not (pair? spec))\0A        (if (vm-core-op? nm)\0A            (list (list o) \22\22)\0A          (list () (concat-strings \22unknown_op:\22 nm)))\0A      (let* ((arity (vl-nth spec 1)) (kind (vl-nth spec 2)))\0A        (if (not (= (list-length args) arity))\0A            (list () (concat-strings \22unknown_op:arity:\22 nm))\0A          (cond\0A            ((equal kind \22inc\22)\0A             (let ((tmp (vm-fresh)))\0A               (list (list (vm-op-const tmp rt 1)\0A                           (vm-op-bin \22arith.addi\22 res rt (car args) tmp)) \22\22)))\0A            ((equal kind \22dec\22)\0A             (let ((tmp (vm-fresh)))\0A               (list (list (vm-op-const tmp rt 1)\0A                           (vm-op-bin \22arith.subi\22 res rt (car args) tmp)) \22\22)))\0A            ((equal kind \22double\22)\0A             (list (list (vm-op-bin \22arith.addi\22 res rt (car args) (car args))) \22\22))\0A            ((equal kind \22neg\22)\0A             (let ((tmp (vm-fresh)))\0A               (list (list (vm-op-const tmp rt 0)\0A                           (vm-op-bin \22arith.subi\22 res rt tmp (car args))) \22\22)))\0A            (else (list () (concat-strings \22unknown_op:kind:\22 nm)))))))))\0A\0A(define-function vm-lower-ops (ops)\0A  (let ((cur ops) (out ()) (err \22\22) (lowered ()))\0A    (while (and (pair? cur) (equal err \22\22))\0A      (let ((r (vm-lower-op (car cur))))\0A        (set lowered (vl-nth r 0))\0A        (if (not (equal (vl-nth r 1) \22\22))\0A            (set err (vl-nth r 1))\0A          (set out (vl-append out lowered))))\0A      (set cur (cdr cur)))\0A    (list out err)))\0A\0A(define-function vm-lower-block (b)\0A  (let* ((r (vm-lower-ops (vc-blk-ops b))) (ops (vl-nth r 0)) (err (vl-nth r 1)))\0A    (list (vm-mk-block (vc-blk-label b) (vc-blk-params b) ops) err)))\0A\0A(define-function vm-lower-functions (fns)\0A  (let ((cur fns) (out ()) (err \22\22) (blocks ()) (newblocks ()) (bc ()))\0A    (while (and (pair? cur) (equal err \22\22))\0A      (let ((f (car cur)))\0A        (set blocks (vc-fn-blocks f)) (set newblocks ()) (set bc blocks)\0A        (while (and (pair? bc) (equal err \22\22))\0A          (let ((r (vm-lower-block (car bc))))\0A            (if (not (equal (vl-nth r 1) \22\22))\0A                (set err (vl-nth r 1))\0A              (set newblocks (vl-append newblocks (list (vl-nth r 0)))))\0A            (set bc (cdr bc))))\0A        (if (equal err \22\22)\0A            (set out (vl-append out (list (vm-build-fn (vc-fn-name f) (vc-fn-params f)\0A                                                       (vc-fn-ret f) newblocks)))))\0A        (set cur (cdr cur))))\0A    (list out err)))\0A\0A(define-function vm-lower-install (fns)\0A  (let* ((r (vm-lower-functions fns)) (lf (vl-nth r 0)) (err (vl-nth r 1)))\0A    (if (not (equal err \22\22))\0A        (begin (set *vm-status* err) (list 'error err))\0A      (begin (vm-install-functions lf) (set *vm-status* \22ok\22)\0A             (list 'ok (list-length lf))))))\0A\0A;;; ---------- certified fold ----------\0A(define-function vm-const-assoc (cs id)\0A  (let ((hit (vm-assoc id cs)))\0A    (if (pair? hit) (vl-nth hit 1) ())))\0A\0A(define-function vm-eval-bin (op a b)\0A  (cond ((equal op \22arith.addi\22) (+ a b))\0A        ((equal op \22arith.subi\22) (- a b))\0A        ((equal op \22arith.muli\22) (* a b))\0A        ((equal op \22arith.divsi\22) (if (= b 0) () (/ a b)))\0A        (else ())))\0A\0A(define-function vm-collect-block-cert (ops cs certs)\0A  (let ((cur ops) (cs2 cs) (out certs))\0A    (while (pair? cur)\0A      (let* ((o (car cur)) (nm (vc-op-name o)) (res (vc-op-res o))\0A             (args (vc-op-operands o)) (attrs (vc-op-attrs o)))\0A        (cond\0A          ((equal nm \22arith.constant\22)\0A           (set cs2 (cons (list res (vl-nth attrs 0)) cs2)))\0A          ((or (equal nm \22arith.addi\22) (equal nm \22arith.subi\22)\0A               (equal nm \22arith.muli\22) (equal nm \22arith.divsi\22))\0A           (let ((a (vm-const-assoc cs2 (vl-nth args 0)))\0A                 (b (vm-const-assoc cs2 (vl-nth args 1))))\0A             (if (and (not (equal a ())) (not (equal b ()))\0A                      (not (and (equal nm \22arith.divsi\22) (= b 0))))\0A                 (let ((v (vm-eval-bin nm a b)))\0A                   (if (equal v ())\0A                       ()\0A                     (begin\0A                       (set out (vl-append out (list (list res nm a b v))))\0A                       (set cs2 (cons (list res v) cs2))))))))))\0A      (set cur (cdr cur)))\0A    (list cs2 out)))\0A\0A(define-function vm-collect-cert (fns)\0A  (let ((cur fns) (certs ()) (blocks ()) (bc ()))\0A    (while (pair? cur)\0A      (set blocks (vc-fn-blocks (car cur))) (set bc blocks)\0A      (while (pair? bc)\0A        (let ((r (vm-collect-block-cert (vc-blk-ops (car bc)) () certs)))\0A          (set certs (vl-nth r 1)))\0A        (set bc (cdr bc)))\0A      (set cur (cdr cur)))\0A    certs))\0A\0A(define-function vm-fn-has-const (fns res val)\0A  (let ((cur fns) (hit false) (blocks ()) (bc ()) (ops ()) (oc ()))\0A    (while (and (pair? cur) (not hit))\0A      (set blocks (vc-fn-blocks (car cur))) (set bc blocks)\0A      (while (and (pair? bc) (not hit))\0A        (set ops (vc-blk-ops (car bc))) (set oc ops)\0A        (while (and (pair? oc) (not hit))\0A          (let ((o (car oc)))\0A            (if (and (equal (vc-op-res o) res)\0A                     (equal (vc-op-name o) \22arith.constant\22)\0A                     (= (vl-nth (vc-op-attrs o) 0) val))\0A                (set hit true) ()))\0A          (set oc (cdr oc)))\0A        (set bc (cdr bc)))\0A      (set cur (cdr cur)))\0A    hit))\0A\0A(define-function vm-verify-fold-cert (fns certs)\0A  (let ((cur certs) (ok true) (n 0) (err \22\22) (c ()))\0A    (while (and (pair? cur) ok)\0A      (let* ((c (car cur)) (res (vl-nth c 0)) (op (vl-nth c 1))\0A             (a (vl-nth c 2)) (b (vl-nth c 3)) (v (vl-nth c 4))\0A             (expected (vm-eval-bin op a b)))\0A        (if (or (equal expected ()) (not (= expected v))\0A                (not (vm-fn-has-const fns res v)))\0A            (begin (set ok false) (set err (concat-strings \22cert_mismatch:\22 res)))\0A          (set n (+ n 1))))\0A      (set cur (cdr cur)))\0A    (if ok (concat-strings \22cert-ok|\22 (number->string n))\0A      (concat-strings \22cert-error|\22 err))))\0A\0A(define-function vm-cert-fold ()\0A  (let* ((certs (vm-collect-cert pv-veir-functions))\0A         (r (veir-fold))\0A         (v (vm-verify-fold-cert pv-veir-functions certs)))\0A    (set *vm-last-cert* certs)\0A    (list 'vm-cert-fold (vl-nth r 0) (vl-nth r 1)\0A          (number->string (list-length certs)) v)))\0A\0A(define-function vm-last-cert () *vm-last-cert*)\0A(define-function vm-verify-last-cert ()\0A  (vm-verify-fold-cert pv-veir-functions *vm-last-cert*))\0A\0A;;; ---------- pass manager ----------\0A(define-function vm-pass-put (name kind)\0A  (let ((out ()) (cur *vm-passes*) (found false))\0A    (while (pair? cur)\0A      (if (equal name (car (car cur)))\0A          (begin (set out (cons (list name kind) out)) (set found true))\0A        (set out (cons (car cur) out)))\0A      (set cur (cdr cur)))\0A    (if found (set *vm-passes* (list-reverse out))\0A      (set *vm-passes* (cons (list name kind) *vm-passes*)))\0A    name))\0A(define-form define-veir-pass args `(vm-pass-put ,@args))\0A(define-function vm-register-pass (name kind) (vm-pass-put name kind))\0A(define-function vm-pass-list () *vm-passes*)\0A(define-function vm-run-pass (name)\0A  (let ((spec (vm-assoc name *vm-passes*)))\0A    (if (not (pair? spec)) (list 'error (concat-strings \22unknown_pass:\22 name))\0A      (let ((kind (vl-nth spec 1)))\0A        (cond\0A          ((equal kind \22fold\22) (veir-fold))\0A          ((equal kind \22certfold\22) (vm-cert-fold))\0A          (else (list 'error (concat-strings \22unknown_pass_kind:\22 kind))))))))\0A(define-function vm-run-pipeline (names)\0A  (let ((cur names) (out ()) (err \22\22))\0A    (while (and (pair? cur) (equal err \22\22))\0A      (let ((r (vm-run-pass (car cur))))\0A        (if (and (pair? r) (equal (car r) 'error))\0A            (set err (vl-nth r 1))\0A          (set out (vl-append out (list r)))))\0A      (set cur (cdr cur)))\0A    (if (equal err \22\22) (list 'pipeline out)\0A      (list 'error err))))\0A\0A;;; ---------- v0.0031 declarative rewrite rules + certified rewrite/branch fold ----------\0A(define *vm-rules* ())\0A(define-function vm-rule-op-ok? (op)\0A  (or (equal op \22arith.addi\22) (equal op \22arith.subi\22) (equal op \22arith.muli\22)))\0A(define-function vm-rule-kind-ok? (kind)\0A  (or (equal kind \22zero_side\22) (equal kind \22rhs_zero\22) (equal kind \22one_side\22)\0A      (equal kind \22self_zero\22) (equal kind \22zero_result\22)))\0A(define-function vm-trusted-rule-kind (name op)\0A  (cond\0A    ((and (equal name \22add-zero\22) (equal op \22arith.addi\22)) \22zero_side\22)\0A    ((and (equal name \22sub-zero\22) (equal op \22arith.subi\22)) \22rhs_zero\22)\0A    ((and (equal name \22mul-one\22) (equal op \22arith.muli\22)) \22one_side\22)\0A    ((and (equal name \22mul-zero\22) (equal op \22arith.muli\22)) \22zero_result\22)\0A    ((and (equal name \22sub-self\22) (equal op \22arith.subi\22)) \22self_zero\22)\0A    (else \22\22)))\0A(define-function vm-rule-put (name op kind)\0A  (if (not (and (vm-rule-op-ok? op) (vm-rule-kind-ok? kind)))\0A      (list 'error \22invalid_rule\22)\0A    (let ((hit (vm-assoc name *vm-rules*)))\0A      (if (pair? hit)\0A          (if (and (equal op (vl-nth hit 1)) (equal kind (vl-nth hit 2)))\0A              name\0A            (list 'error \22duplicate_rule\22))\0A        (begin (set *vm-rules* (cons (list name op kind) *vm-rules*)) name)))))\0A(define-form define-veir-rule args `(vm-rule-put ,@args))\0A(define-function vm-register-rule (name op kind) (vm-rule-put name op kind))\0A(define-function vm-rule-list () *vm-rules*)\0A(define-function vm-rule-lookup (name) (vm-assoc name *vm-rules*))\0A\0A(define-function vm-id-resolve (id repls)\0A  (let ((hit (vm-assoc id repls)))\0A    (if (pair? hit) (vm-id-resolve (vl-nth hit 1) repls) id)))\0A\0A(define-function vm-resolve-list (xs repls)\0A  (let ((cur xs) (out ()))\0A    (while (pair? cur)\0A      (set out (vl-append out (list (vm-id-resolve (car cur) repls))))\0A      (set cur (cdr cur)))\0A    out))\0A\0A(define-function vm-rule-match (rule op args consts)\0A  ;; returns (list replacement const-id const-val) or () if no match\0A  (let* ((kind (vl-nth rule 2))\0A         (a (vl-nth args 0)) (b (if (> (list-length args) 1) (vl-nth args 1) ()))\0A         (av (vm-const-assoc consts a)) (bv (vm-const-assoc consts b)))\0A    (cond\0A      ((equal kind \22zero_side\22)\0A       (cond ((and (not (equal bv ())) (= bv 0)) (list a b 0))\0A             ((and (not (equal av ())) (= av 0)) (list b a 0))\0A             (else ())))\0A      ((equal kind \22rhs_zero\22)\0A       (if (and (not (equal bv ())) (= bv 0)) (list a b 0) ()))\0A      ((equal kind \22one_side\22)\0A       (cond ((and (not (equal bv ())) (= bv 1)) (list a b 1))\0A             ((and (not (equal av ())) (= av 1)) (list b a 1))\0A             (else ())))\0A      ((equal kind \22self_zero\22)\0A       (if (and (equal a b) (equal b ())) () (if (equal a b) (list \22const0\22 a 0) ())))\0A      ((equal kind \22zero_result\22)\0A       (cond ((and (not (equal av ())) (= av 0)) (list \22const0\22 a 0))\0A             ((and (not (equal bv ())) (= bv 0)) (list \22const0\22 b 0))\0A             (else ())))\0A      (else ()))))\0A\0A(define-function vm-find-rule (op args consts)\0A  (let ((cur *vm-rules*) (hit ()) (found ()) (m ()))\0A    (while (and (pair? cur) (not found))\0A      (let ((r (car cur)))\0A        (if (and (equal (vl-nth r 1) op)\0A                 (not (equal (vm-trusted-rule-kind (vl-nth r 0) op) \22\22)))\0A            (begin\0A              (set m (vm-rule-match r op args consts))\0A              (if (pair? m) (begin (set found r) (set hit (list r m))) ()))))\0A      (set cur (cdr cur)))\0A    hit))\0A\0A(define-function vc-op-name-sym (opname) opname)\0A\0A(define-function vm-rewrite-ops (ops)\0A  ;; returns (list new-ops new-consts new-repls new-certs)\0A  (let ((cur ops) (out ()) (consts ()) (repls ()) (certs ()))\0A    (while (pair? cur)\0A      (let* ((o (car cur)) (nm (vc-op-name o)) (res (vc-op-res o)) (rt (vc-op-rtype o))\0A             (args0 (vc-op-operands o)) (attrs (vc-op-attrs o))\0A             (args (vm-resolve-list args0 repls))\0A             (found (vm-find-rule nm args consts)))\0A        (if (pair? found)\0A            (let* ((rule (car found)) (m (vl-nth found 1))\0A                   (repl (vl-nth m 0)) (cid (vl-nth m 1)) (cval (vl-nth m 2))\0A                   (rname (vl-nth rule 0)))\0A              (if (equal repl \22const0\22)\0A                  (begin\0A                    (set out (vl-append out (list (vm-op-const res rt 0))))\0A                    (set consts (cons (list res 0) consts))\0A                    (set certs (vl-append certs\0A                      (list (list \22rewrite\22 res rname \22const0\22 nm\0A                                  (if (pair? args) (car args) \22\22)\0A                                  (if (> (list-length args) 1) (vl-nth args 1) \22\22)\0A                                  cid cval rt)))))\0A                (begin\0A                  (set repls (cons (list res repl) repls))\0A                  (if (not (equal (vl-nth rule 2) \22self_zero\22))\0A                      (if (not (equal cid ())) ()))\0A                  (set certs (vl-append certs\0A                    (list (list \22rewrite\22 res rname repl nm\0A                                (if (pair? args) (car args) \22\22)\0A                                (if (> (list-length args) 1) (vl-nth args 1) \22\22)\0A                                cid cval rt)))))))\0A          (begin\0A            (set out (vl-append out\0A              (list (vc-mk-op nm res rt args attrs))))\0A            (if (equal nm \22arith.constant\22)\0A                (set consts (cons (list res (vl-nth attrs 0)) consts))))))\0A      (set cur (cdr cur)))\0A    (list out consts repls certs)))\0A\0A(define-function vm-rewrite-blocks (blocks)\0A  (let ((cur blocks) (out ()) (certs ()))\0A    (while (pair? cur)\0A      (let* ((b (car cur)) (r (vm-rewrite-ops (vc-blk-ops b))))\0A        (set out (vl-append out\0A          (list (vm-mk-block (vc-blk-label b) (vc-blk-params b) (vl-nth r 0)))))\0A        (set certs (vl-append certs (vl-nth r 3))))\0A      (set cur (cdr cur)))\0A    (list out certs)))\0A\0A(define-function vm-id-type (id fns)\0A  (let ((cur fns) (hit \22\22) (bc ()) (pc ()) (oc ()))\0A    (while (and (pair? cur) (equal hit \22\22))\0A      (let ((f (car cur)))\0A        (set pc (vc-fn-params f))\0A        (while (and (pair? pc) (equal hit \22\22))\0A          (if (equal (vl-nth (car pc) 0) id) (set hit (vl-nth (car pc) 1)) ())\0A          (set pc (cdr pc)))\0A        (set bc (vc-fn-blocks f))\0A        (while (and (pair? bc) (equal hit \22\22))\0A          (let ((b (car bc)))\0A            (set pc (vc-blk-params b))\0A            (while (and (pair? pc) (equal hit \22\22))\0A              (if (equal (vl-nth (car pc) 0) id) (set hit (vl-nth (car pc) 1)) ())\0A              (set pc (cdr pc)))\0A            (set oc (vc-blk-ops b))\0A            (while (and (pair? oc) (equal hit \22\22))\0A              (let ((o (car oc)))\0A                (if (equal (vc-op-res o) id) (set hit (vc-op-rtype o)) ()))\0A              (set oc (cdr oc))))\0A          (set bc (cdr bc))))\0A      (set cur (cdr cur)))\0A    hit))\0A(define-function vm-fn-has-const-typed (fns res val rtype)\0A  (let ((cur fns) (hit false) (bc ()) (oc ()))\0A    (while (and (pair? cur) (not hit))\0A      (set bc (vc-fn-blocks (car cur)))\0A      (while (and (pair? bc) (not hit))\0A        (set oc (vc-blk-ops (car bc)))\0A        (while (and (pair? oc) (not hit))\0A          (let ((o (car oc)))\0A            (if (and (equal (vc-op-res o) res)\0A                     (equal (vc-op-name o) \22arith.constant\22)\0A                     (equal (vc-op-rtype o) rtype)\0A                     (= (vl-nth (vc-op-attrs o) 0) val))\0A                (set hit true) ()))\0A          (set oc (cdr oc)))\0A        (set bc (cdr bc)))\0A      (set cur (cdr cur)))\0A    hit))\0A\0A(define-function vm-rewrite-functions-once (fns)\0A  (let ((cur fns) (out ()) (certs ()))\0A    (while (pair? cur)\0A      (let* ((f (car cur)) (r (vm-rewrite-blocks (vc-fn-blocks f))))\0A        (set out (vl-append out\0A          (list (vm-build-fn (vc-fn-name f) (vc-fn-params f) (vc-fn-ret f) (vl-nth r 0)))))\0A        (set certs (vl-append certs (vl-nth r 1))))\0A      (set cur (cdr cur)))\0A    (list out certs)))\0A\0A(define-function vm-rewrite-functions-fuel (fns fuel)\0A  (let ((cur fns) (allcerts ()) (pass 0) (seen (list fns)) (done false) (err \22\22))\0A    (while (and (< pass fuel) (not done) (equal err \22\22))\0A      (let* ((r (vm-rewrite-functions-once cur))\0A             (nf (vl-nth r 0)) (cs (vl-nth r 1)))\0A        (set pass (+ pass 1))\0A        (cond\0A          ((equal nf cur) (set done true))\0A          ((vl-member? nf seen) (set err \22cycle_detected\22))\0A          (else\0A           (set cur nf)\0A           (set allcerts (vl-append allcerts cs))\0A           (set seen (vl-append seen (list nf)))))))\0A    (if (and (equal err \22\22) (not done) (>= pass fuel)) (set err \22fuel_exhausted\22))\0A    (list cur allcerts pass err)))\0A\0A(define-function vm-rewrite-functions (fns)\0A  (let ((r (vm-rewrite-functions-fuel fns 16)))\0A    (list (vl-nth r 0) (vl-nth r 1))))\0A\0A;;; ---------- branch fold certificate ----------\0A(define-function vm-block-find (lbl fns)\0A  (let ((cur fns) (hit ()) (bc ()))\0A    (while (and (pair? cur) (not (pair? hit)))\0A      (set bc (vc-fn-blocks (car cur)))\0A      (while (and (pair? bc) (not (pair? hit)))\0A        (if (equal (vc-blk-label (car bc)) lbl) (set hit (car bc)) ())\0A        (set bc (cdr bc)))\0A      (set cur (cdr cur)))\0A    hit))\0A\0A(define-function vm-collect-branch-cert-fn (f fns certs)\0A  (let ((cur (vc-fn-blocks f)) (out certs) (bc ()) (ops ()) (cc ()) (consts ()))\0A    (while (pair? cur)\0A      (set bc (car cur)) (set ops (vc-blk-ops bc))\0A      ;; build constants map for this function by scanning all blocks in order\0A      (let ((fb (vc-fn-blocks f)))\0A        (while (pair? fb)\0A          (let ((oc (vc-blk-ops (car fb))))\0A            (while (pair? oc)\0A              (let ((o (car oc)))\0A                (if (equal (vc-op-name o) \22arith.constant\22)\0A                    (set consts (cons (list (vc-op-res o) (vl-nth (vc-op-attrs o) 0)) consts))))\0A              (set oc (cdr oc))))\0A          (set fb (cdr fb))))\0A      (set cc ops)\0A      (while (pair? cc)\0A        (let* ((o (car cc)) (nm (vc-op-name o)))\0A          (if (equal nm \22cf.cond_br\22)\0A              (let* ((args (vc-op-operands o)) (attrs (vc-op-attrs o))\0A                     (cid (vl-nth args 0)) (cv (vm-const-assoc consts cid)))\0A                (if (not (equal cv ()))\0A                    (let ((t1 (vl-nth attrs 0)) (t2 (vl-nth attrs 1))\0A                          (tgt (if (vc-truth cv) (vl-nth attrs 0) (vl-nth attrs 1))))\0A                      (set out (vl-append out\0A                        (list (list \22branch\22 (vc-blk-label bc) cid cv tgt t1 t2)))))))) \0A        (set cc (cdr cc))))\0A      (set cur (cdr cur)))\0A    out))\0A\0A(define-function vm-collect-branch-cert (fns)\0A  (let ((cur fns) (certs ()) (c ()))\0A    (while (pair? cur)\0A      (set certs (vm-collect-branch-cert-fn (car cur) fns certs))\0A      (set cur (cdr cur)))\0A    certs))\0A\0A(define-function vm-id-used-in-fns (id fns)\0A  (let ((cur fns) (used false) (bc ()) (oc ()))\0A    (while (and (pair? cur) (not used))\0A      (set bc (vc-fn-blocks (car cur)))\0A      (while (and (pair? bc) (not used))\0A        (set oc (vc-blk-ops (car bc)))\0A        (while (and (pair? oc) (not used))\0A          (let ((o (car oc)))\0A            (if (and (vl-member? id (vc-op-operands o)) true) (set used true) ()))\0A          (set oc (cdr oc)))\0A        (set bc (cdr bc)))\0A      (set cur (cdr cur)))\0A    used))\0A\0A(define-function vm-id-defined-in-fns (id fns)\0A  (let ((cur fns) (defd false) (bc ()) (oc ()))\0A    (while (and (pair? cur) (not defd))\0A      (set bc (vc-fn-blocks (car cur)))\0A      (while (and (pair? bc) (not defd))\0A        (set oc (vc-blk-ops (car bc)))\0A        (while (and (pair? oc) (not defd))\0A          (if (equal (vc-op-res (car oc)) id) (set defd true) ())\0A          (set oc (cdr oc)))\0A        (set bc (cdr bc)))\0A      (set cur (cdr cur)))\0A    defd))\0A\0A(define-function vm-block-term-br-target (lbl fns)\0A  (let ((b (vm-block-find lbl fns)))\0A    (if (not (pair? b)) \22\22 \0A      (let* ((ops (vc-blk-ops b)) (n (list-length ops))\0A             (last (if (> n 0) (vl-nth ops (- n 1)) ())))\0A        (if (and (pair? last) (equal (vc-op-name last) \22cf.br\22))\0A            (vl-nth (vc-op-attrs last) 0) \22\22)))))\0A\0A(define-function vm-id-exists (id fns)\0A  (let ((cur fns) (hit false) (bc ()) (oc ()) (pc ()))\0A    (while (and (pair? cur) (not hit))\0A      (let ((f (car cur)))\0A        (set pc (vc-fn-params f))\0A        (while (and (pair? pc) (not hit))\0A          (if (equal (vl-nth (car pc) 0) id) (set hit true) ())\0A          (set pc (cdr pc)))\0A        (set bc (vc-fn-blocks f))\0A        (while (and (pair? bc) (not hit))\0A          (let ((b (car bc)))\0A            (set pc (vc-blk-params b))\0A            (while (and (pair? pc) (not hit))\0A              (if (equal (vl-nth (car pc) 0) id) (set hit true) ())\0A              (set pc (cdr pc)))\0A            (set oc (vc-blk-ops b))\0A            (while (and (pair? oc) (not hit))\0A              (if (equal (vc-op-res (car oc)) id) (set hit true) ())\0A              (set oc (cdr oc)))))\0A          (set bc (cdr bc)))\0A      (set cur (cdr cur)))\0A    hit))\0A\0A(define-function vm-check-rewrite-cert (fns c)\0A  (let* ((res (vl-nth c 1)) (rname (vl-nth c 2)) (repl (vl-nth c 3))\0A         (op (vl-nth c 4)) (a (vl-nth c 5)) (b (vl-nth c 6))\0A         (cid (vl-nth c 7)) (cval (vl-nth c 8))\0A         (tkind (vm-trusted-rule-kind rname op)))\0A    (cond\0A      ((equal tkind \22\22) \22untrusted_or_unknown_rule\22)\0A      ((equal tkind \22zero_side\22)\0A       (if (and (= cval 0) (or (equal repl a) (equal repl b))) \22\22 \22bad_zero_side\22))\0A      ((equal tkind \22rhs_zero\22)\0A       (if (and (= cval 0) (equal repl a)) \22\22 \22bad_rhs_zero\22))\0A      ((equal tkind \22one_side\22)\0A       (if (and (= cval 1) (or (equal repl a) (equal repl b))) \22\22 \22bad_one_side\22))\0A      ((equal tkind \22self_zero\22)\0A       (if (and (equal a b) (equal repl \22const0\22) (= cval 0)) \22\22 \22bad_self_zero\22))\0A      ((equal tkind \22zero_result\22)\0A       (if (and (= cval 0) (equal repl \22const0\22)) \22\22 \22bad_zero_result\22))\0A      (else \22unknown_rule_kind\22))))\0A(define-function vm-check-rewrite-post (fns c)\0A  (let* ((res (vl-nth c 1)) (repl (vl-nth c 3))\0A         (hastype (> (list-length c) 9))\0A         (rt (if hastype (vl-nth c 9) \22\22)))\0A    (if (equal repl \22const0\22)\0A        (if (not (if hastype (vm-fn-has-const-typed fns res 0 rt)\0A                     (vm-fn-has-const fns res 0)))\0A            \22rewrite_const_missing\22 \22\22)\0A      (if (or (vm-id-defined-in-fns res fns) (vm-id-used-in-fns res fns)\0A              (not (vm-id-exists repl fns)))\0A          (concat-strings \22rewrite_res_live_or_repl_missing:\22 res)\0A        (if (and hastype (not (equal (vm-id-type repl fns) rt)))\0A            \22bad_type_cert\22 \22\22)))))\0A\0A(define-function vm-block-term-br-arity-ok (lbl fns)\0A  (let ((b (vm-block-find lbl fns)))\0A    (if (not (pair? b)) false\0A      (let* ((ops (vc-blk-ops b)) (n (list-length ops))\0A             (last (if (> n 0) (vl-nth ops (- n 1)) ())))\0A        (if (not (and (pair? last) (equal (vc-op-name last) \22cf.br\22)))\0A            false\0A          (let* ((attrs (vc-op-attrs last)) (tb (vm-block-find (vl-nth attrs 0) fns)))\0A            (if (not (pair? tb)) false\0A              (let ((args (vc-op-operands last)) (params (vc-blk-params tb)))\0A                (= (list-length args) (list-length params))))))))))\0A(define-function vm-check-branch-cert (fns c)\0A  (let* ((blk (vl-nth c 1)) (cid (vl-nth c 2)) (cv (vl-nth c 3))\0A         (tgt (vl-nth c 4)) (t1 (vl-nth c 5)) (t2 (vl-nth c 6))\0A         (want (if (vc-truth cv) t1 t2))\0A         (got (vm-block-term-br-target blk fns)))\0A    (if (not (and (equal tgt want) (equal got want))) (concat-strings \22bad_branch_cert:\22 blk)\0A      (if (not (pair? (vm-block-find tgt fns))) \22branch_target_missing\22\0A        (if (not (vm-block-term-br-arity-ok blk fns)) \22branch_arity_bad\22 \22\22)))))\0A(define-function vm-check-cert-one (fns c)\0A  (if (equal (vl-nth c 0) \22rewrite\22)\0A      (let ((e1 (vm-check-rewrite-cert fns c)))\0A        (if (equal e1 \22\22) (vm-check-rewrite-post fns c) e1))\0A    (if (equal (vl-nth c 0) \22branch\22)\0A        (vm-check-branch-cert fns c)\0A      \22unknown_cert_kind\22)))\0A\0A(define-function vm-verify-cert (fns certs)\0A  (let ((cur certs) (n 0) (err \22\22))\0A    (while (pair? cur)\0A      (let ((er (vm-check-cert-one fns (car cur))))\0A        (if (equal er \22\22)\0A            (set n (+ n 1))\0A          (if (equal err \22\22) (set err er) ())))\0A      (set cur (cdr cur)))\0A    (if (equal err \22\22)\0A        (concat-strings \22cert-ok|\22 (number->string n))\0A      (concat-strings \22cert-error|\22 err))))\0A\0A(define-function vm-core-verify-ok ()\0A  (let ((s (veir-verify)))\0A    (and (> (string-length s) 10) (equal (vl-substr s 0 11) \22irverify|ok\22))))\0A(define-function vm-cert-rewrite-fold ()\0A  (let* ((r (vm-rewrite-functions-fuel pv-veir-functions 16))\0A         (newf (vl-nth r 0)) (rcerts (vl-nth r 1)) (err (vl-nth r 3)))\0A    (if (not (equal err \22\22))\0A        (list 'vm-cert-rewrite-fold \220\22 \220\22 \220\22 (concat-strings \22cert-error|\22 err))\0A      (begin\0A        (vm-install-functions newf)\0A        (let* ((bcerts (vm-collect-branch-cert pv-veir-functions))\0A               (allcerts (vl-append rcerts bcerts))\0A               (foldr (veir-fold))\0A               (coreok (vm-core-verify-ok))\0A               (v (if coreok (vm-verify-cert pv-veir-functions allcerts) \22cert-error|core_verify_failed\22)))\0A          (set *vm-last-cert* allcerts)\0A          (list 'vm-cert-rewrite-fold\0A                (number->string (list-length allcerts))\0A                (number->string (list-length rcerts))\0A                (number->string (list-length bcerts))\0A                v))))))\0A(define-function vm-cert-verify-all ()\0A  (if (not (vm-core-verify-ok)) \22cert-error|core_verify_failed\22\0A    (vm-verify-cert pv-veir-functions *vm-last-cert*)))\0A\0A;;; v0.0032 meta text parser + transaction pass pipeline\0A(define-function vm-split-ws (s)\0A  (let ((cur ()) (out ()))\0A    (string-do c s\0A      (if (or (= c 32) (= c 9) (= c 10) (= c 13))\0A          (when (pair? cur)\0A            (set out (vl-append out (list (vl-chars->string (vl-rev cur)))))\0A            (set cur ()))\0A        (set cur (cons c cur))))\0A    (when (pair? cur)\0A      (set out (vl-append out (list (vl-chars->string (vl-rev cur))))))\0A    out))\0A\0A(define-function vm-token-meta? (t)\0A  (and (> (string-length t) 4) (equal (vl-substr t 0 4) \22meta\22)))\0A\0A(define-function vm-preprocess-meta (res mname arg rt)\0A  (let ((spec (vm-op-lookup mname)))\0A    (if (not (pair? spec))\0A        (list (list \22\22) (concat-strings \22unknown_meta_op:\22 mname))\0A      (let ((arity (vl-nth spec 1)) (kind (vl-nth spec 2)))\0A        (cond\0A          ((not (= arity 1)) (list (list \22\22) (concat-strings \22bad_meta_syntax:\22 mname)))\0A          ((equal kind \22inc\22)\0A           (let ((tmp (concat-strings res \22.mk\22)))\0A             (list (list (concat-strings \22  \22 tmp \22 = arith.constant 1 : \22 rt)\0A                         (concat-strings \22  \22 res \22 = arith.addi \22 arg \22, \22 tmp \22 : \22 rt)) \22\22)))\0A          ((equal kind \22dec\22)\0A           (let ((tmp (concat-strings res \22.mk\22)))\0A             (list (list (concat-strings \22  \22 tmp \22 = arith.constant 1 : \22 rt)\0A                         (concat-strings \22  \22 res \22 = arith.subi \22 arg \22, \22 tmp \22 : \22 rt)) \22\22)))\0A          ((equal kind \22double\22)\0A           (list (list (concat-strings \22  \22 res \22 = arith.addi \22 arg \22, \22 arg \22 : \22 rt)) \22\22))\0A          (else (list (list \22\22) (concat-strings \22unknown_meta_kind:\22 mname))))))))\0A\0A(define-function vm-preprocess-line (line)\0A  (let ((tok (vm-split-ws (vl-trim line))))\0A    (cond\0A      ((not (= (list-length tok) 6)) (list (list line) \22\22))\0A      ((not (equal (vl-nth tok 1) \22=\22)) (list (list line) \22\22))\0A      ((not (vm-token-meta? (vl-nth tok 2))) (list (list line) \22\22))\0A      ((not (equal (vl-nth tok 4) \22:\22)) (list (list line) \22\22))\0A      (else (vm-preprocess-meta (vl-nth tok 0) (vl-nth tok 2) (vl-nth tok 3) (vl-nth tok 5))))))\0A\0A(define-function vm-preprocess-lines (lines)\0A  (let ((cur lines) (out ()) (err \22\22))\0A    (while (and (pair? cur) (equal err \22\22))\0A      (let ((r (vm-preprocess-line (car cur))))\0A        (if (not (equal (vl-nth r 1) \22\22))\0A            (set err (vl-nth r 1))\0A          (set out (vl-append out (vl-nth r 0)))))\0A      (set cur (cdr cur)))\0A    (list out err)))\0A\0A(define-function vm-parse-text (text)\0A  (let* ((r (vm-preprocess-lines (vl-lines text)))\0A         (err (vl-nth r 1)))\0A    (if (not (equal err \22\22))\0A        (list 'error err)\0A      (veir-parse-text (vl-join (vl-nth r 0) \22\5Cn\22)))))\0A(define-function vm-parse-file (path)\0A  (vm-parse-text (vl-read-file path)))\0A\0A(define-function vm-str-hash (s)\0A  (let ((h 5381))\0A    (string-do c s (set h (+ (* h 33) c)))\0A    h))\0A(define-function vm-ir-fingerprint ()\0A  (vm-str-hash (veir-print-text)))\0A(define-function vm-run-pass-tx (name)\0A  (let* ((before (vm-ir-fingerprint)) (snap pv-veir-functions)\0A         (r (vm-run-pass name)) (after (vm-ir-fingerprint)))\0A    (if (and (pair? r) (equal (car r) 'error))\0A        (begin (set pv-veir-functions snap)\0A               (list 'tx name 'error (vl-nth r 1) before before))\0A      (list 'tx name 'ok r before after))))\0A(define-function vm-run-pipeline-tx (names)\0A  (let* ((cur names) (out ()) (err \22\22) (init-snap pv-veir-functions)\0A         (init-hash (vm-ir-fingerprint)))\0A    (while (and (pair? cur) (equal err \22\22))\0A      (let ((r (vm-run-pass (car cur))))\0A        (if (and (pair? r) (equal (car r) 'error))\0A            (set err (vl-nth r 1))\0A          (set out (vl-append out (list r)))))\0A      (set cur (cdr cur)))\0A    (if (equal err \22\22)\0A        (list 'pipeline-tx 'ok out init-hash (vm-ir-fingerprint))\0A      (begin (set pv-veir-functions init-snap)\0A             (list 'pipeline-tx 'error err init-hash (vm-ir-fingerprint))))))\0A\00"
+@m_ostr1887 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 64663, ptr bitcast ([32332 x i8]* @m_cstr1886 to ptr) }}
+@m_cstr1888 = private unnamed_addr constant [17 x i8] c"image/generate.l\00"
+@m_ostr1889 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1888 to ptr) }}
+@m_cstr1890 = private unnamed_addr constant [1718 x i8] c";;; -*- mode: lisp; coding: us-ascii -*-\0A(require \22source/files.l\22)\0A(require \22image/manifest.l\22)\0A\0A(define-function image-write (stream text)\0A  (for (i 0 (string-length text))\0A    (file-write-byte-or-die (string-at text i) stream)))\0A\0A(define-function image-quote (stream text)\0A  (file-write-byte-or-die ?\5C\22 stream)\0A  (for (i 0 (string-length text))\0A    (let ((c (string-at text i)))\0A      (if (or (= c ?\5C\22) (= c ?\5C\5C))\0A          (file-write-byte-or-die ?\5C\5C stream))\0A      (file-write-byte-or-die c stream)))\0A  (file-write-byte-or-die ?\5C\22 stream))\0A\0A(define-function image-marker? (text pos marker)\0A  (let ((same true) (n (string-length marker)))\0A    (if (> (+ pos n) (string-length text)) false\0A      (begin\0A        (for (j 0 n)\0A          (if (!= (string-at text (+ pos j)) (string-at marker j))\0A              (set same false)))\0A        same))))\0A\0A(define-function image-table (stream)\0A  (image-write stream \22(define-function embedded-source (path)\5Cn  (cond\5Cn\22)\0A  (list-do path *image-files*\0A    (image-write stream \22    ((embedded-path=? path \22)\0A    (image-quote stream path)\0A    (image-write stream \22) \22)\0A    (image-quote stream (image-source path))\0A    (image-write stream \22)\5Cn\22))\0A  (image-write stream \22    (else 0)))\5Cn\22))\0A\0A(let ((template (image-source \22image/vm-template.l\22))\0A      (marker \22@@TABLE@@\22)\0A      (out (file-open-or-die \22candidate-vm.l\22 \22w\22))\0A      (i 0))\0A  (while (< i (string-length template))\0A    (if (image-marker? template i marker)\0A        (begin (image-table out) (set i (+ i (string-length marker))))\0A      (begin (file-write-byte-or-die (string-at template i) out)\0A             (set i (+ i 1)))))\0A  (file-close-or-die out))\0A(println \22Generated candidate-vm.l from embedded sources using Maru\22)\0A\00"
+@m_ostr1891 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3435, ptr bitcast ([1718 x i8]* @m_cstr1890 to ptr) }}
+@m_cstr1892 = private unnamed_addr constant [17 x i8] c"image/manifest.l\00"
+@m_ostr1893 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1892 to ptr) }}
+@m_cstr1894 = private unnamed_addr constant [2099 x i8] c"(define *image-files* (list \22boot.l\22 \22source/adt.l\22 \22source/ansiterm.l\22 \22source/arc-base.l\22 \22source/arc.l\22 \22source/arena.l\22 \22source/bel.l\22 \22source/bootstrapping/early.l\22 \22source/bootstrapping/host-ready.l\22 \22source/bootstrapping/late.l\22 \22source/bootstrapping/prepare.l\22 \22source/brevity.l\22 \22source/c/cffi.l\22 \22source/c/cgrov.l\22 \22source/checkpoint.l\22 \22source/compiler/emit-early.l\22 \22source/compiler/emit-late.l\22 \22source/compiler/emit-llvm.l\22 \22source/compiler/emit-objects-llvm.l\22 \22source/compiler/target.l\22 \22source/control-structures.l\22 \22source/conversion-lower.l\22 \22source/conversion-min.l\22 \22source/conversion.l\22 \22source/debug-min.l\22 \22source/dectree.l\22 \22source/destructuring.l\22 \22source/env-lower.l\22 \22source/env-min.l\22 \22source/evaluator/arrays.l\22 \22source/evaluator/constructors.l\22 \22source/evaluator/eval.l\22 \22source/evaluator/gc.l\22 \22source/evaluator/printer.l\22 \22source/evaluator/reader.l\22 \22source/evaluator/repl-tasks.l\22 \22source/evaluator/types.l\22 \22source/evaluator/vm-early.l\22 \22source/evaluator/vm-functions.l\22 \22source/evaluator/vm-late.l\22 \22source/evaluator/vm-with-file-support.l\22 \22source/evaluator/vm.l\22 \22source/files.l\22 \22source/generic.l\22 \22source/iteration-min.l\22 \22source/list-basic.l\22 \22source/list-min.l\22 \22source/math-min.l\22 \22source/nondet.l\22 \22source/patc.l\22 \22source/pattern.l\22 \22source/platforms/linux/eval.l\22 \22source/platforms/linux/linux.cgrov.x86_64-unknown-linux-gnu.l\22 \22source/platforms/linux/linux.l\22 \22source/platforms/linux/session-files.l\22 \22source/platforms/linux/streams.l\22 \22source/platforms/linux/syscall-llvm.l\22 \22source/platforms/linux/syscall.l\22 \22source/platforms/linux/vm-functions.l\22 \22source/platforms/load-platform.l\22 \22source/platforms/platform-c-based.l\22 \22source/platforms/platform-common.l\22 \22source/platforms/run-compiler.l\22 \22source/printing.l\22 \22source/selector.l\22 \22source/sequences-basic.l\22 \22source/sequences-min.l\22 \22source/signature.l\22 \22source/sparse.l\22 \22source/streams-min-late.l\22 \22source/streams-min.l\22 \22source/symbolic.l\22 \22source/types.l\22 \22source/veir-ir.l\22 \22source/veir-lang.l\22 \22source/veir-meta.l\22 \22image/generate.l\22 \22image/manifest.l\22 \22image/vm-template.l\22 \22image/eval.l\22))\0A\00"
+@m_ostr1895 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 4197, ptr bitcast ([2099 x i8]* @m_cstr1894 to ptr) }}
+@m_cstr1896 = private unnamed_addr constant [20 x i8] c"image/vm-template.l\00"
+@m_ostr1897 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr1896 to ptr) }}
+@m_cstr1898 = private unnamed_addr constant [10208 x i8] c";;; -*- mode: lisp; coding: us-ascii -*-\0A\0A;; TODO FIXME file-stream returns an instance of a type that is not\0A;; available at runtime in the interpreter, yet, we bind its value to\0A;; *standard-output* & co... it's and extra complexity that this type\0A;; id will have quite a gap in the type id's (4-5). without fixing\0A;; this situation the streams will be an object of an unknown type in\0A;; the evaluator, or even worse: a different type gets loaded and\0A;; assigned the same type id. need to think more about the compilation\0A;; of types, because the current setup is clearly inadequate.\0A\0A(define-form initialize-stream (target-name our-name)\0A  (assert (symbol? our-name)) ; symbol macros should be expanded after the call form macros\0A  `(gc/let* ((stream (file-stream ,target-name)))\0A     (debug (platform/diag-print \22initializing \22 (string ,(symbol->string our-name)) \22\5Cn\22))\0A     (set ,our-name stream)\0A     ;; the maru-user env was create earlier, let's set it there, too.\0A     ;; TODO clarify: why in maru-user?\0A     (set (variable-value *maru* ,(concat-symbol 'symbol/ our-name))\0A          stream)))\0A\0A(define-function initialize-streams (in-handle out-handle err-handle)\0A  ;; NOTE: a WITH-FORMS is tempting here, but the body of WITH-FORMS'\0A  ;; is not executed in the right env. years later: not sure what that\0A  ;; means, but a WITH-FORMS indeed seems to lead to a backtrace.\0A  ;; TODO rename to *input*?\0A  ;; TODO do we need a *debug-input*?\0A  (initialize-stream in-handle\09*standard-input*)\0A  (initialize-stream out-handle\09*standard-output*)\0A  (initialize-stream err-handle\09*error-output*)\0A  (initialize-stream err-handle\09*debug-output*))\0A\0A(require \22source/platforms/linux/session-files.l\22)\0A(require \22source/evaluator/repl-tasks.l\22)\0A\0A(define-vm-function repl-stream ((input _ *standard-input*)\0A                                        (output _ *standard-output*)\0A                                        (interactive? _ true))\0A  (safety 1 (assert (gc/valid-maru-value? input) (gc/valid-maru-value? output)))\0A  ;; This won't work as-is now that we have a linux platform where\0A  ;; there's no fscanf and the streams are not of type <libc-stream>...\0A  ;; (unless interactive?\0A  ;;   (let ((libc-handle (unbox <lower-cell> (<libc-stream>-handle input))))\0A  ;;     (libc/fscanf libc-handle \22#!%*[^\5Cx0a\5Cx0d]\22))) ; drop the possible #!./eval first line of the file\0A  (gc/let* (exp\0A            result\0A            (reader-input (if interactive? (cooperative-input input output) input)))\0A    (if (not interactive?)\0A        ;; 0544: \EB\B9\84\EB\8C\80\ED\99\94\ED\98\95 \ED\8C\8C\EC\9D\BC\EC\9D\80 2-\ED\8C\A8\EC\8A\A4 (\EC\A0\95\EC\9D\98 \EC\8A\AC\EB\A1\AF \EC\84\A0\EB\93\B1\EB\A1\9D \ED\9B\84 \EC\88\9C\EC\84\9C\EB\8C\80\EB\A1\9C \ED\8F\89\EA\B0\80)\0A        (gc/let* ((forms (%read-all-forms reader-input)))\0A          (%preregister-forms forms)\0A          (while (pair? forms)\0A            (set result (expand-encode-eval (car forms)))\0A            (set forms (cdr forms))))\0A    (while (let ()\0A             (when interactive?\0A               ($put-all output \22maru> \22)\0A               (platform/flush-streams))\0A             (not (= +end+ (set exp (read reader-input)))))\0A      (unless (= +end+ exp)\0A        (set result (expand-encode-eval exp))\0A        (when interactive?\0A          (do-print output result false)\0A          ($put output ?\5Cn)             ; newline\0A          (platform/flush-streams)))))\0A    (when interactive?\0A      ($put-all output \22\5Cnmorituri te salutant\5Cn\22))\0A\0A    ;; FIXME this is somewhat arbitrary\0A    (if (long? result)\0A\09result\0A      (box <long> 0))))\0A\0A(define-form with-input-from-file (args . body)\0A  (let ((var\09\09(first args))\0A        (file-name\09(second args)))\0A    ;; file-open is a vm-function, we need to unbox its return value\0A    `(let ((__file-handle\09(unbox <lower-cell> (file-open-or-die ,file-name \22r\22))))\0A       (gc/let* ((,var\09\09(file-stream __file-handle)))\0A         (let ((__result\09,@body))\0A           (file-close __file-handle)\0A           __result)))))\0A\0A;;; -*- mode: lisp; coding: us-ascii -*-\0A(define-record <embedded-stream> <stream> (data position))\0A\0A(define-function embedded-stream (data)\0A  (make/opaque <embedded-stream> (data (string->C-string data)) (position 0)))\0A\0A(define-method $at-end? <embedded-stream> ()\0A  (= 0 (byte-at self.data self.position)))\0A\0A(define-method $peek <embedded-stream> ()\0A  (let ((c (byte-at self.data self.position)))\0A    (if (= c 0) +end+ c)))\0A\0A(define-method $next <embedded-stream> ()\0A  (let ((c (byte-at self.data self.position)))\0A    (if (= c 0) +end+\0A      (begin (set self.position (+ self.position 1)) c))))\0A\0A(define-function embedded-path=? (a b)\0A  (let ((i 0) (b (string->C-string b)))\0A    (while (and (!= 0 (byte-at a i)) (= (byte-at a i) (byte-at b i)))\0A      (set i (+ i 1)))\0A    (= (byte-at a i) (byte-at b i))))\0A\0A\0A@@TABLE@@\0A(define-vm-function image-source ((path <string>))\0A  (let ((text (embedded-source (string->C-string path))))\0A    (or text (error \22no image source: \22 path))))\0A\0A(define-vm-function (load ()) ((path <string>))\0A  (let ((payload (embedded-source (string->C-string path))))\0A    (if payload\0A        (gc/let* ((stream (embedded-stream payload)))\0A          (expand-encode-eval-stream stream))\0A      (with-input-from-file (stream path)\0A        (expand-encode-eval-stream stream)))))\0A\0A(define-function embedded-or-file-repl (path)\0A  (let ((payload (embedded-source (string->C-string path))))\0A    (if payload\0A        (gc/let* ((stream (embedded-stream payload)))\0A          (repl-stream stream *standard-output* false))\0A      (with-input-from-file (stream path)\0A        (repl-stream stream *standard-output* false)))))\0A\0A(define-function process-command-line-arguments (argc argv)\0A  (debug-print \22start processing argv\22)\0A\0A  ;; *command-line-arguments*\0A  (let ((cla-var (environment-define *globals* (string->symbol \22*command-line-arguments*\22) ())))\0A    ;; initialize *cla*\0A    (gc/let* ((tmp ()))\0A      (let ((idx argc))\0A        ;; we skip the first, i.e. the name of the executable\0A        (while (< 0 (decr idx))\0A          (set tmp (cons () tmp))\0A          (put/head tmp (C-string->string (oop-at argv idx)))\0A          (debug-print \22processing argv \22(box <long> idx)\22 = \22(get/head tmp))))\0A      (set (<variable>-value cla-var) tmp))\0A\0A    (debug-print \22*command-line-arguments* is initialized to: \22 (<variable>-value cla-var))\0A\0A    ;; TODO shouldn't the processing be moved into the upper? into boot.l?\0A\0A    ;; process *cla*\0A    (let ((exit-code 0)\0A          cla)\0A      (gc/let* (arg\0A                tmp)\0A        (with-forms ((pop-cla (_ '(set (<variable>-value cla-var) (set cla (get/tail cla))))))\0A          (while (and (= 0 exit-code)\0A                      (pair? (set cla (<variable>-value cla-var))))\0A            (set arg (get/head cla))\0A            (pop-cla)\0A            (cond\0A              ;; -v\0A              ((string= \22-v\22 arg)\0A               (incr *verbosity*)\0A               ;; KLUDGE propagate the value from the target up into\0A               ;; the evaluator by hand. ideally this should be done\0A               ;; automatically.\0A               (set tmp (box <long> *verbosity*))\0A               (set (variable-value *maru* symbol/*verbosity*) tmp))\0A\0A              ((string= \22-d\22 arg)\0A               (if-at-expand (feature debug-output)\0A                   (set *debug-output-enabled?* true)\0A                 (platform/diag-print \22WARNING: (feature debug-output) was not enabled while compiling this build, ignoring -d\5Cn\22)))\0A\0A              ;; -O\0A              ((string= \22-O\22 arg)\0A               (incr *optimised*)\0A               ;; KLUDGE propagate the value from the target up into\0A               ;; the evaluator by hand. ideally this should be done\0A               ;; automatically.\0A               (set tmp (box <long> *optimised*))\0A               (set (variable-value *maru* symbol/*optimised*) tmp))\0A\0A              ;; -p\0A              ((string= \22-p\22 arg)\0A               (if-at-expand (feature profiler)\0A                   (let ((usecs 1000))\0A                     (install_profiler_handler\0A                      (<target-function>-program-code profiler/take-sample))\0A                     (set_profiler_interval usecs)\0A                     (platform/diag-print \22enabled profiling at every \22usecs\22 uSec(s)\22))\0A                 (platform/diag-print \22WARNING: this build has no profiler, ignoring -p\5Cn\22)))\0A\0A              ;; -\0A              ((string= \22-\22 arg)\0A               (repl-stream *standard-input* *standard-output* true))\0A\0A              ;; --call to call a function\0A              ((string= \22--call\22 arg)\0A               (debug-print \22processing a --call\22)\0A               (unless (pair? cla)\0A                 (fatal \22--call requires an argument\22))\0A               (set arg (get/head cla))\0A               (pop-cla)\0A               (let ((sym (string->symbol arg)))\0A                 (gc/let* ((form (cons sym ())))\0A                   (expand-encode-eval form))))\0A\0A              ;; --define to define a variable\0A              ((string= \22--define\22 arg)\0A               (debug-print \22processing a --define\22)\0A               (unless (and (pair? cla)\0A                            (pair? (get/tail cla)))\0A                 (fatal \22--define requires two arguments\22))\0A               (gc/let* ((name\09(first  cla))\0A                         (value\09(second cla)))\0A                 (pop-cla)\0A                 (pop-cla)\0A                 ;; convert to long when possible\0A                 (cond\0A                   ((string= value \22true\22)\0A                    (set value symbol/true))\0A                   ((string= value \22false\22)\0A                    (set value ()))\0A                   (else\0A                    (let ((i (string->long* value 10)))\0A                      (unless (= +end+ i)\0A                        (set value (box <long> i))))))\0A                 (environment-define *globals*\0A                                     (string->symbol name)\0A                                     value)))\0A\0A              ;; read file as a program\0A              (else\0A               (verbosity 1 (print-all *debug-output* \22loading file: \22arg\22\5Ct(as a CLA)\5Cn\22))\0A               (let ()\0A                 (set exit-code (unbox <long> (embedded-or-file-repl arg)))\0A                 (when (or (<= 2 *verbosity*)\0A                           (not (= 0 exit-code)))\0A                   (print-all *debug-output* \22exit-code of file \22arg\22: \22(box <long> exit-code)\22\5Cn\22))))))))\0A\0A      exit-code)))\0A\00"
+@m_ostr1899 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 20415, ptr bitcast ([10208 x i8]* @m_cstr1898 to ptr) }}
+@m_cstr1900 = private unnamed_addr constant [13 x i8] c"image/eval.l\00"
+@m_ostr1901 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 25, ptr bitcast ([13 x i8]* @m_cstr1900 to ptr) }}
+@m_cstr1902 = private unnamed_addr constant [1150 x i8] c";;; -*- mode: lisp; coding: us-ascii -*-\0A\0A(load \22source/evaluator/vm-early.l\22)\0A(load \22source/debug-min.l\22)\0A(load \22source/evaluator/vm.l\22)\0A\0A;;;\0A;;; garbage collector\0A;;; ----------------------------------------------------------------\0A\0A(load \22source/evaluator/eval.l\22)\0A\0A(define-function %syscall-rc-assert (syscall-number rc)\0A  (or (<= 0 rc) (error \22syscall*: \22(box <long> syscall-number)\22 returned with: \22(box <long> rc)\22\5Cn\22))\0A  rc)\0A\0A(load \22source/platforms/linux/vm-functions.l\22)\0A(load \22source/platforms/linux/streams.l\22)\0A(load \22candidate-vm.l\22)\0A\0A(define-function main (argc argv)\0A  (debug (platform/diag-print \22linux main is alive\5Cn\22))\0A  (main/common argc argv\0A               linux/STDIN_FILENO linux/STDOUT_FILENO linux/STDERR_FILENO\0A               (lambda ()\0A                 (environment-define *maru*\0A                                     (string->symbol \22feature/platform/linux\22)\0A                                     symbol/true)\0A                 (environment-define *maru*\0A                                     (string->symbol \22feature/platform/posix\22)\0A                                     symbol/true))))\0A\0A(load \22source/evaluator/vm-late.l\22)\0A\00"
+@m_ostr1903 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 2299, ptr bitcast ([1150 x i8]* @m_cstr1902 to ptr) }}
 define %oop @m_embedded-source.code(%oop %path) {
 entry:
 	%r1 = getelementptr %"<header>", %"<header>"* @m_ostr1585, i32 1
@@ -40644,245 +40656,278 @@ L229:
 	%r385 = getelementptr %"<header>", %"<header>"* @m_ostr1891, i32 1
 	br label %L231
 L230:
-	%r386 = inttoptr %word 0 to %oop
+	%r386 = getelementptr %"<header>", %"<header>"* @m_ostr1893, i32 1
+	%r387 = call %oop @"m_embedded-path=?.code"(%oop %path, %oop %r386)
+	%r389 = icmp ne %oop %r387, null
+	br i1 %r389, label %L232, label %L233
+L232:
+	%r390 = getelementptr %"<header>", %"<header>"* @m_ostr1895, i32 1
+	br label %L234
+L233:
+	%r391 = getelementptr %"<header>", %"<header>"* @m_ostr1897, i32 1
+	%r392 = call %oop @"m_embedded-path=?.code"(%oop %path, %oop %r391)
+	%r394 = icmp ne %oop %r392, null
+	br i1 %r394, label %L235, label %L236
+L235:
+	%r395 = getelementptr %"<header>", %"<header>"* @m_ostr1899, i32 1
+	br label %L237
+L236:
+	%r396 = getelementptr %"<header>", %"<header>"* @m_ostr1901, i32 1
+	%r397 = call %oop @"m_embedded-path=?.code"(%oop %path, %oop %r396)
+	%r399 = icmp ne %oop %r397, null
+	br i1 %r399, label %L238, label %L239
+L238:
+	%r400 = getelementptr %"<header>", %"<header>"* @m_ostr1903, i32 1
+	br label %L240
+L239:
+	%r401 = inttoptr %word 0 to %oop
+	br label %L240
+L240:
+	%r402 = phi %oop [ %r400, %L238 ], [ %r401, %L239 ]
+	br label %L237
+L237:
+	%r403 = phi %oop [ %r395, %L235 ], [ %r402, %L240 ]
+	br label %L234
+L234:
+	%r404 = phi %oop [ %r390, %L232 ], [ %r403, %L237 ]
 	br label %L231
 L231:
-	%r387 = phi %oop [ %r385, %L229 ], [ %r386, %L230 ]
+	%r405 = phi %oop [ %r385, %L229 ], [ %r404, %L234 ]
 	br label %L228
 L228:
-	%r388 = phi %oop [ %r380, %L226 ], [ %r387, %L231 ]
+	%r406 = phi %oop [ %r380, %L226 ], [ %r405, %L231 ]
 	br label %L225
 L225:
-	%r389 = phi %oop [ %r375, %L223 ], [ %r388, %L228 ]
+	%r407 = phi %oop [ %r375, %L223 ], [ %r406, %L228 ]
 	br label %L222
 L222:
-	%r390 = phi %oop [ %r370, %L220 ], [ %r389, %L225 ]
+	%r408 = phi %oop [ %r370, %L220 ], [ %r407, %L225 ]
 	br label %L219
 L219:
-	%r391 = phi %oop [ %r365, %L217 ], [ %r390, %L222 ]
+	%r409 = phi %oop [ %r365, %L217 ], [ %r408, %L222 ]
 	br label %L216
 L216:
-	%r392 = phi %oop [ %r360, %L214 ], [ %r391, %L219 ]
+	%r410 = phi %oop [ %r360, %L214 ], [ %r409, %L219 ]
 	br label %L213
 L213:
-	%r393 = phi %oop [ %r355, %L211 ], [ %r392, %L216 ]
+	%r411 = phi %oop [ %r355, %L211 ], [ %r410, %L216 ]
 	br label %L210
 L210:
-	%r394 = phi %oop [ %r350, %L208 ], [ %r393, %L213 ]
+	%r412 = phi %oop [ %r350, %L208 ], [ %r411, %L213 ]
 	br label %L207
 L207:
-	%r395 = phi %oop [ %r345, %L205 ], [ %r394, %L210 ]
+	%r413 = phi %oop [ %r345, %L205 ], [ %r412, %L210 ]
 	br label %L204
 L204:
-	%r396 = phi %oop [ %r340, %L202 ], [ %r395, %L207 ]
+	%r414 = phi %oop [ %r340, %L202 ], [ %r413, %L207 ]
 	br label %L201
 L201:
-	%r397 = phi %oop [ %r335, %L199 ], [ %r396, %L204 ]
+	%r415 = phi %oop [ %r335, %L199 ], [ %r414, %L204 ]
 	br label %L198
 L198:
-	%r398 = phi %oop [ %r330, %L196 ], [ %r397, %L201 ]
+	%r416 = phi %oop [ %r330, %L196 ], [ %r415, %L201 ]
 	br label %L195
 L195:
-	%r399 = phi %oop [ %r325, %L193 ], [ %r398, %L198 ]
+	%r417 = phi %oop [ %r325, %L193 ], [ %r416, %L198 ]
 	br label %L192
 L192:
-	%r400 = phi %oop [ %r320, %L190 ], [ %r399, %L195 ]
+	%r418 = phi %oop [ %r320, %L190 ], [ %r417, %L195 ]
 	br label %L189
 L189:
-	%r401 = phi %oop [ %r315, %L187 ], [ %r400, %L192 ]
+	%r419 = phi %oop [ %r315, %L187 ], [ %r418, %L192 ]
 	br label %L186
 L186:
-	%r402 = phi %oop [ %r310, %L184 ], [ %r401, %L189 ]
+	%r420 = phi %oop [ %r310, %L184 ], [ %r419, %L189 ]
 	br label %L183
 L183:
-	%r403 = phi %oop [ %r305, %L181 ], [ %r402, %L186 ]
+	%r421 = phi %oop [ %r305, %L181 ], [ %r420, %L186 ]
 	br label %L180
 L180:
-	%r404 = phi %oop [ %r300, %L178 ], [ %r403, %L183 ]
+	%r422 = phi %oop [ %r300, %L178 ], [ %r421, %L183 ]
 	br label %L177
 L177:
-	%r405 = phi %oop [ %r295, %L175 ], [ %r404, %L180 ]
+	%r423 = phi %oop [ %r295, %L175 ], [ %r422, %L180 ]
 	br label %L174
 L174:
-	%r406 = phi %oop [ %r290, %L172 ], [ %r405, %L177 ]
+	%r424 = phi %oop [ %r290, %L172 ], [ %r423, %L177 ]
 	br label %L171
 L171:
-	%r407 = phi %oop [ %r285, %L169 ], [ %r406, %L174 ]
+	%r425 = phi %oop [ %r285, %L169 ], [ %r424, %L174 ]
 	br label %L168
 L168:
-	%r408 = phi %oop [ %r280, %L166 ], [ %r407, %L171 ]
+	%r426 = phi %oop [ %r280, %L166 ], [ %r425, %L171 ]
 	br label %L165
 L165:
-	%r409 = phi %oop [ %r275, %L163 ], [ %r408, %L168 ]
+	%r427 = phi %oop [ %r275, %L163 ], [ %r426, %L168 ]
 	br label %L162
 L162:
-	%r410 = phi %oop [ %r270, %L160 ], [ %r409, %L165 ]
+	%r428 = phi %oop [ %r270, %L160 ], [ %r427, %L165 ]
 	br label %L159
 L159:
-	%r411 = phi %oop [ %r265, %L157 ], [ %r410, %L162 ]
+	%r429 = phi %oop [ %r265, %L157 ], [ %r428, %L162 ]
 	br label %L156
 L156:
-	%r412 = phi %oop [ %r260, %L154 ], [ %r411, %L159 ]
+	%r430 = phi %oop [ %r260, %L154 ], [ %r429, %L159 ]
 	br label %L153
 L153:
-	%r413 = phi %oop [ %r255, %L151 ], [ %r412, %L156 ]
+	%r431 = phi %oop [ %r255, %L151 ], [ %r430, %L156 ]
 	br label %L150
 L150:
-	%r414 = phi %oop [ %r250, %L148 ], [ %r413, %L153 ]
+	%r432 = phi %oop [ %r250, %L148 ], [ %r431, %L153 ]
 	br label %L147
 L147:
-	%r415 = phi %oop [ %r245, %L145 ], [ %r414, %L150 ]
+	%r433 = phi %oop [ %r245, %L145 ], [ %r432, %L150 ]
 	br label %L144
 L144:
-	%r416 = phi %oop [ %r240, %L142 ], [ %r415, %L147 ]
+	%r434 = phi %oop [ %r240, %L142 ], [ %r433, %L147 ]
 	br label %L141
 L141:
-	%r417 = phi %oop [ %r235, %L139 ], [ %r416, %L144 ]
+	%r435 = phi %oop [ %r235, %L139 ], [ %r434, %L144 ]
 	br label %L138
 L138:
-	%r418 = phi %oop [ %r230, %L136 ], [ %r417, %L141 ]
+	%r436 = phi %oop [ %r230, %L136 ], [ %r435, %L141 ]
 	br label %L135
 L135:
-	%r419 = phi %oop [ %r225, %L133 ], [ %r418, %L138 ]
+	%r437 = phi %oop [ %r225, %L133 ], [ %r436, %L138 ]
 	br label %L132
 L132:
-	%r420 = phi %oop [ %r220, %L130 ], [ %r419, %L135 ]
+	%r438 = phi %oop [ %r220, %L130 ], [ %r437, %L135 ]
 	br label %L129
 L129:
-	%r421 = phi %oop [ %r215, %L127 ], [ %r420, %L132 ]
+	%r439 = phi %oop [ %r215, %L127 ], [ %r438, %L132 ]
 	br label %L126
 L126:
-	%r422 = phi %oop [ %r210, %L124 ], [ %r421, %L129 ]
+	%r440 = phi %oop [ %r210, %L124 ], [ %r439, %L129 ]
 	br label %L123
 L123:
-	%r423 = phi %oop [ %r205, %L121 ], [ %r422, %L126 ]
+	%r441 = phi %oop [ %r205, %L121 ], [ %r440, %L126 ]
 	br label %L120
 L120:
-	%r424 = phi %oop [ %r200, %L118 ], [ %r423, %L123 ]
+	%r442 = phi %oop [ %r200, %L118 ], [ %r441, %L123 ]
 	br label %L117
 L117:
-	%r425 = phi %oop [ %r195, %L115 ], [ %r424, %L120 ]
+	%r443 = phi %oop [ %r195, %L115 ], [ %r442, %L120 ]
 	br label %L114
 L114:
-	%r426 = phi %oop [ %r190, %L112 ], [ %r425, %L117 ]
+	%r444 = phi %oop [ %r190, %L112 ], [ %r443, %L117 ]
 	br label %L111
 L111:
-	%r427 = phi %oop [ %r185, %L109 ], [ %r426, %L114 ]
+	%r445 = phi %oop [ %r185, %L109 ], [ %r444, %L114 ]
 	br label %L108
 L108:
-	%r428 = phi %oop [ %r180, %L106 ], [ %r427, %L111 ]
+	%r446 = phi %oop [ %r180, %L106 ], [ %r445, %L111 ]
 	br label %L105
 L105:
-	%r429 = phi %oop [ %r175, %L103 ], [ %r428, %L108 ]
+	%r447 = phi %oop [ %r175, %L103 ], [ %r446, %L108 ]
 	br label %L102
 L102:
-	%r430 = phi %oop [ %r170, %L100 ], [ %r429, %L105 ]
+	%r448 = phi %oop [ %r170, %L100 ], [ %r447, %L105 ]
 	br label %L99
 L99:
-	%r431 = phi %oop [ %r165, %L97 ], [ %r430, %L102 ]
+	%r449 = phi %oop [ %r165, %L97 ], [ %r448, %L102 ]
 	br label %L96
 L96:
-	%r432 = phi %oop [ %r160, %L94 ], [ %r431, %L99 ]
+	%r450 = phi %oop [ %r160, %L94 ], [ %r449, %L99 ]
 	br label %L93
 L93:
-	%r433 = phi %oop [ %r155, %L91 ], [ %r432, %L96 ]
+	%r451 = phi %oop [ %r155, %L91 ], [ %r450, %L96 ]
 	br label %L90
 L90:
-	%r434 = phi %oop [ %r150, %L88 ], [ %r433, %L93 ]
+	%r452 = phi %oop [ %r150, %L88 ], [ %r451, %L93 ]
 	br label %L87
 L87:
-	%r435 = phi %oop [ %r145, %L85 ], [ %r434, %L90 ]
+	%r453 = phi %oop [ %r145, %L85 ], [ %r452, %L90 ]
 	br label %L84
 L84:
-	%r436 = phi %oop [ %r140, %L82 ], [ %r435, %L87 ]
+	%r454 = phi %oop [ %r140, %L82 ], [ %r453, %L87 ]
 	br label %L81
 L81:
-	%r437 = phi %oop [ %r135, %L79 ], [ %r436, %L84 ]
+	%r455 = phi %oop [ %r135, %L79 ], [ %r454, %L84 ]
 	br label %L78
 L78:
-	%r438 = phi %oop [ %r130, %L76 ], [ %r437, %L81 ]
+	%r456 = phi %oop [ %r130, %L76 ], [ %r455, %L81 ]
 	br label %L75
 L75:
-	%r439 = phi %oop [ %r125, %L73 ], [ %r438, %L78 ]
+	%r457 = phi %oop [ %r125, %L73 ], [ %r456, %L78 ]
 	br label %L72
 L72:
-	%r440 = phi %oop [ %r120, %L70 ], [ %r439, %L75 ]
+	%r458 = phi %oop [ %r120, %L70 ], [ %r457, %L75 ]
 	br label %L69
 L69:
-	%r441 = phi %oop [ %r115, %L67 ], [ %r440, %L72 ]
+	%r459 = phi %oop [ %r115, %L67 ], [ %r458, %L72 ]
 	br label %L66
 L66:
-	%r442 = phi %oop [ %r110, %L64 ], [ %r441, %L69 ]
+	%r460 = phi %oop [ %r110, %L64 ], [ %r459, %L69 ]
 	br label %L63
 L63:
-	%r443 = phi %oop [ %r105, %L61 ], [ %r442, %L66 ]
+	%r461 = phi %oop [ %r105, %L61 ], [ %r460, %L66 ]
 	br label %L60
 L60:
-	%r444 = phi %oop [ %r100, %L58 ], [ %r443, %L63 ]
+	%r462 = phi %oop [ %r100, %L58 ], [ %r461, %L63 ]
 	br label %L57
 L57:
-	%r445 = phi %oop [ %r95, %L55 ], [ %r444, %L60 ]
+	%r463 = phi %oop [ %r95, %L55 ], [ %r462, %L60 ]
 	br label %L54
 L54:
-	%r446 = phi %oop [ %r90, %L52 ], [ %r445, %L57 ]
+	%r464 = phi %oop [ %r90, %L52 ], [ %r463, %L57 ]
 	br label %L51
 L51:
-	%r447 = phi %oop [ %r85, %L49 ], [ %r446, %L54 ]
+	%r465 = phi %oop [ %r85, %L49 ], [ %r464, %L54 ]
 	br label %L48
 L48:
-	%r448 = phi %oop [ %r80, %L46 ], [ %r447, %L51 ]
+	%r466 = phi %oop [ %r80, %L46 ], [ %r465, %L51 ]
 	br label %L45
 L45:
-	%r449 = phi %oop [ %r75, %L43 ], [ %r448, %L48 ]
+	%r467 = phi %oop [ %r75, %L43 ], [ %r466, %L48 ]
 	br label %L42
 L42:
-	%r450 = phi %oop [ %r70, %L40 ], [ %r449, %L45 ]
+	%r468 = phi %oop [ %r70, %L40 ], [ %r467, %L45 ]
 	br label %L39
 L39:
-	%r451 = phi %oop [ %r65, %L37 ], [ %r450, %L42 ]
+	%r469 = phi %oop [ %r65, %L37 ], [ %r468, %L42 ]
 	br label %L36
 L36:
-	%r452 = phi %oop [ %r60, %L34 ], [ %r451, %L39 ]
+	%r470 = phi %oop [ %r60, %L34 ], [ %r469, %L39 ]
 	br label %L33
 L33:
-	%r453 = phi %oop [ %r55, %L31 ], [ %r452, %L36 ]
+	%r471 = phi %oop [ %r55, %L31 ], [ %r470, %L36 ]
 	br label %L30
 L30:
-	%r454 = phi %oop [ %r50, %L28 ], [ %r453, %L33 ]
+	%r472 = phi %oop [ %r50, %L28 ], [ %r471, %L33 ]
 	br label %L27
 L27:
-	%r455 = phi %oop [ %r45, %L25 ], [ %r454, %L30 ]
+	%r473 = phi %oop [ %r45, %L25 ], [ %r472, %L30 ]
 	br label %L24
 L24:
-	%r456 = phi %oop [ %r40, %L22 ], [ %r455, %L27 ]
+	%r474 = phi %oop [ %r40, %L22 ], [ %r473, %L27 ]
 	br label %L21
 L21:
-	%r457 = phi %oop [ %r35, %L19 ], [ %r456, %L24 ]
+	%r475 = phi %oop [ %r35, %L19 ], [ %r474, %L24 ]
 	br label %L18
 L18:
-	%r458 = phi %oop [ %r30, %L16 ], [ %r457, %L21 ]
+	%r476 = phi %oop [ %r30, %L16 ], [ %r475, %L21 ]
 	br label %L15
 L15:
-	%r459 = phi %oop [ %r25, %L13 ], [ %r458, %L18 ]
+	%r477 = phi %oop [ %r25, %L13 ], [ %r476, %L18 ]
 	br label %L12
 L12:
-	%r460 = phi %oop [ %r20, %L10 ], [ %r459, %L15 ]
+	%r478 = phi %oop [ %r20, %L10 ], [ %r477, %L15 ]
 	br label %L9
 L9:
-	%r461 = phi %oop [ %r15, %L7 ], [ %r460, %L12 ]
+	%r479 = phi %oop [ %r15, %L7 ], [ %r478, %L12 ]
 	br label %L6
 L6:
-	%r462 = phi %oop [ %r10, %L4 ], [ %r461, %L9 ]
+	%r480 = phi %oop [ %r10, %L4 ], [ %r479, %L9 ]
 	br label %L3
 L3:
-	%r463 = phi %oop [ %r5, %L1 ], [ %r462, %L6 ]
-	ret %oop %r463
+	%r481 = phi %oop [ %r5, %L1 ], [ %r480, %L6 ]
+	ret %oop %r481
 }
-@m_cstr1892 = private unnamed_addr constant [16 x i8] c"embedded-source\00"
-@m_ostr1893 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 31, ptr bitcast ([16 x i8]* @m_cstr1892 to ptr) }}
-@m_embedded-source = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_embedded-source.code to %oop), %"<string-h>"* @m_ostr1893 }}
-@m_cstr1894 = private unnamed_addr constant [18 x i8] c"no image source: \00"
-@m_ostr1895 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 35, ptr bitcast ([18 x i8]* @m_cstr1894 to ptr) }}
+@m_cstr1904 = private unnamed_addr constant [16 x i8] c"embedded-source\00"
+@m_ostr1905 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 31, ptr bitcast ([16 x i8]* @m_cstr1904 to ptr) }}
+@m_embedded-source = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_embedded-source.code to %oop), %"<string-h>"* @m_ostr1905 }}
+@m_cstr1906 = private unnamed_addr constant [18 x i8] c"no image source: \00"
+@m_ostr1907 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 35, ptr bitcast ([18 x i8]* @m_cstr1906 to ptr) }}
 define %oop @m_image-source.code(%oop %path) {
 entry:
 	%r1 = call %oop @"m_%string->C-string.code"(%oop %path)
@@ -40891,7 +40936,7 @@ entry:
 	br i1 %r5, label %L1, label %L2
 L2:
 	%r6 = call %oop @m_error-prologue.code()
-	%r8 = getelementptr %"<header>", %"<header>"* @m_ostr1895, i32 1
+	%r8 = getelementptr %"<header>", %"<header>"* @m_ostr1907, i32 1
 	%r9 = call %oop @"m_%error.code"(%oop %r8)
 	%r11 = call %oop @"m_%error.code"(%oop %path)
 	%r13 = call %oop @m_error-epilogue.code()
@@ -40900,9 +40945,9 @@ L1:
 	%r15 = phi %oop [ %r13, %L2 ], [ %r3, %entry ]
 	ret %oop %r15
 }
-@m_cstr1896 = private unnamed_addr constant [13 x i8] c"image-source\00"
-@m_ostr1897 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 25, ptr bitcast ([13 x i8]* @m_cstr1896 to ptr) }}
-@m_image-source = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_image-source.code to %oop), %"<string-h>"* @m_ostr1897 }}
+@m_cstr1908 = private unnamed_addr constant [13 x i8] c"image-source\00"
+@m_ostr1909 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 25, ptr bitcast ([13 x i8]* @m_cstr1908 to ptr) }}
+@m_image-source = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_image-source.code to %oop), %"<string-h>"* @m_ostr1909 }}
 define %oop @"m_image-source/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -40925,7 +40970,7 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr1897, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr1909, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
@@ -40945,7 +40990,7 @@ L4:
 	store %oop %r37, %oop* %t0
 	br label %L3
 L2:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr1897, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr1909, i32 1
 	%r41 = call %oop @"m_%not-enough-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L3
 L3:
@@ -40954,7 +40999,7 @@ L3:
 	%r45 = icmp ne %oop %r44, null
 	br i1 %r45, label %L6, label %L7
 L6:
-	%r46 = getelementptr %"<header>", %"<header>"* @m_ostr1897, i32 1
+	%r46 = getelementptr %"<header>", %"<header>"* @m_ostr1909, i32 1
 	%r47 = call %oop @"m_%too-many-arguments.code"(%oop %r46, %oop %-args-)
 	br label %L8
 L7:
@@ -40966,11 +41011,11 @@ L8:
 	%r52 = tail call %oop @m_image-source.code(%oop %r51)
 	ret %oop %r52
 }
-@m_cstr1898 = private unnamed_addr constant [28 x i8] c"image-source/evaluator-stub\00"
-@m_ostr1899 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr1898 to ptr) }}
-@"m_image-source/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_image-source/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1899 }}
-@m_cstr1900 = private unnamed_addr constant [5 x i8] c"load\00"
-@m_ostr1901 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr1900 to ptr) }}
+@m_cstr1910 = private unnamed_addr constant [28 x i8] c"image-source/evaluator-stub\00"
+@m_ostr1911 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr1910 to ptr) }}
+@"m_image-source/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_image-source/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1911 }}
+@m_cstr1912 = private unnamed_addr constant [5 x i8] c"load\00"
+@m_ostr1913 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr1912 to ptr) }}
 define %oop @"m_load/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -40994,7 +41039,7 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr1901, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr1913, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
@@ -41014,7 +41059,7 @@ L4:
 	store %oop %r37, %oop* %t0
 	br label %L3
 L2:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr1901, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr1913, i32 1
 	%r41 = call %oop @"m_%not-enough-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L3
 L3:
@@ -41023,7 +41068,7 @@ L3:
 	%r45 = icmp ne %oop %r44, null
 	br i1 %r45, label %L6, label %L7
 L6:
-	%r46 = getelementptr %"<header>", %"<header>"* @m_ostr1901, i32 1
+	%r46 = getelementptr %"<header>", %"<header>"* @m_ostr1913, i32 1
 	%r47 = call %oop @"m_%too-many-arguments.code"(%oop %r46, %oop %-args-)
 	br label %L8
 L7:
@@ -41066,9 +41111,9 @@ L11:
 	%r93 = phi %oop [ %r64, %L9 ], [ %r85, %L10 ]
 	ret %oop %r93
 }
-@m_cstr1902 = private unnamed_addr constant [20 x i8] c"load/evaluator-stub\00"
-@m_ostr1903 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr1902 to ptr) }}
-@"m_load/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_load/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1903 }}
+@m_cstr1914 = private unnamed_addr constant [20 x i8] c"load/evaluator-stub\00"
+@m_ostr1915 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr1914 to ptr) }}
+@"m_load/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_load/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1915 }}
 define %oop @m_embedded-or-file-repl.code(%oop %path) {
 entry:
 	%t0 = alloca %oop
@@ -41113,37 +41158,37 @@ L3:
 	%r50 = phi %oop [ %r18, %L1 ], [ %r42, %L2 ]
 	ret %oop %r50
 }
-@m_cstr1904 = private unnamed_addr constant [22 x i8] c"embedded-or-file-repl\00"
-@m_ostr1905 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 43, ptr bitcast ([22 x i8]* @m_cstr1904 to ptr) }}
-@m_embedded-or-file-repl = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_embedded-or-file-repl.code to %oop), %"<string-h>"* @m_ostr1905 }}
-@m_cstr1906 = private unnamed_addr constant [25 x i8] c"*command-line-arguments*\00"
-@m_ostr1907 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr1906 to ptr) }}
-@m_cstr1908 = private unnamed_addr constant [3 x i8] c"-v\00"
-@m_ostr1909 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr1908 to ptr) }}
-@m_cstr1910 = private unnamed_addr constant [3 x i8] c"-d\00"
-@m_ostr1911 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr1910 to ptr) }}
-@m_cstr1912 = private unnamed_addr constant [89 x i8] c"WARNING: (feature debug-output) was not enabled while compiling this build, ignoring -d\0A\00"
-@m_cstr1913 = private unnamed_addr constant [3 x i8] c"-O\00"
-@m_ostr1914 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr1913 to ptr) }}
-@m_cstr1915 = private unnamed_addr constant [3 x i8] c"-p\00"
-@m_ostr1916 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr1915 to ptr) }}
-@m_cstr1917 = private unnamed_addr constant [50 x i8] c"WARNING: this build has no profiler, ignoring -p\0A\00"
-@m_cstr1918 = private unnamed_addr constant [2 x i8] c"-\00"
-@m_ostr1919 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr1918 to ptr) }}
-@m_cstr1920 = private unnamed_addr constant [7 x i8] c"--call\00"
-@m_ostr1921 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 13, ptr bitcast ([7 x i8]* @m_cstr1920 to ptr) }}
-@m_cstr1922 = private unnamed_addr constant [28 x i8] c"--call requires an argument\00"
-@m_cstr1923 = private unnamed_addr constant [9 x i8] c"--define\00"
-@m_ostr1924 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 17, ptr bitcast ([9 x i8]* @m_cstr1923 to ptr) }}
-@m_cstr1925 = private unnamed_addr constant [32 x i8] c"--define requires two arguments\00"
-@m_cstr1926 = private unnamed_addr constant [6 x i8] c"false\00"
-@m_ostr1927 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr1926 to ptr) }}
-@m_cstr1928 = private unnamed_addr constant [15 x i8] c"loading file: \00"
-@m_ostr1929 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr1928 to ptr) }}
-@m_cstr1930 = private unnamed_addr constant [13 x i8] c"\09(as a CLA)\0A\00"
-@m_ostr1931 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 25, ptr bitcast ([13 x i8]* @m_cstr1930 to ptr) }}
-@m_cstr1932 = private unnamed_addr constant [19 x i8] c"exit-code of file \00"
-@m_ostr1933 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1932 to ptr) }}
+@m_cstr1916 = private unnamed_addr constant [22 x i8] c"embedded-or-file-repl\00"
+@m_ostr1917 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 43, ptr bitcast ([22 x i8]* @m_cstr1916 to ptr) }}
+@m_embedded-or-file-repl = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_embedded-or-file-repl.code to %oop), %"<string-h>"* @m_ostr1917 }}
+@m_cstr1918 = private unnamed_addr constant [25 x i8] c"*command-line-arguments*\00"
+@m_ostr1919 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr1918 to ptr) }}
+@m_cstr1920 = private unnamed_addr constant [3 x i8] c"-v\00"
+@m_ostr1921 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr1920 to ptr) }}
+@m_cstr1922 = private unnamed_addr constant [3 x i8] c"-d\00"
+@m_ostr1923 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr1922 to ptr) }}
+@m_cstr1924 = private unnamed_addr constant [89 x i8] c"WARNING: (feature debug-output) was not enabled while compiling this build, ignoring -d\0A\00"
+@m_cstr1925 = private unnamed_addr constant [3 x i8] c"-O\00"
+@m_ostr1926 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr1925 to ptr) }}
+@m_cstr1927 = private unnamed_addr constant [3 x i8] c"-p\00"
+@m_ostr1928 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr1927 to ptr) }}
+@m_cstr1929 = private unnamed_addr constant [50 x i8] c"WARNING: this build has no profiler, ignoring -p\0A\00"
+@m_cstr1930 = private unnamed_addr constant [2 x i8] c"-\00"
+@m_ostr1931 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr1930 to ptr) }}
+@m_cstr1932 = private unnamed_addr constant [7 x i8] c"--call\00"
+@m_ostr1933 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 13, ptr bitcast ([7 x i8]* @m_cstr1932 to ptr) }}
+@m_cstr1934 = private unnamed_addr constant [28 x i8] c"--call requires an argument\00"
+@m_cstr1935 = private unnamed_addr constant [9 x i8] c"--define\00"
+@m_ostr1936 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 17, ptr bitcast ([9 x i8]* @m_cstr1935 to ptr) }}
+@m_cstr1937 = private unnamed_addr constant [32 x i8] c"--define requires two arguments\00"
+@m_cstr1938 = private unnamed_addr constant [6 x i8] c"false\00"
+@m_ostr1939 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr1938 to ptr) }}
+@m_cstr1940 = private unnamed_addr constant [15 x i8] c"loading file: \00"
+@m_ostr1941 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr1940 to ptr) }}
+@m_cstr1942 = private unnamed_addr constant [13 x i8] c"\09(as a CLA)\0A\00"
+@m_ostr1943 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 25, ptr bitcast ([13 x i8]* @m_cstr1942 to ptr) }}
+@m_cstr1944 = private unnamed_addr constant [19 x i8] c"exit-code of file \00"
+@m_ostr1945 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1944 to ptr) }}
 define %oop @m_process-command-line-arguments.code(%oop %argc, %oop %argv) {
 entry:
 	%t1 = alloca %oop
@@ -41154,7 +41199,7 @@ entry:
 	%t5 = alloca %oop
 	%r1 = inttoptr %word 0 to %oop
 	%r2 = load %oop, %oop* @"m_*globals*"
-	%r3 = getelementptr %"<header>", %"<header>"* @m_ostr1907, i32 1
+	%r3 = getelementptr %"<header>", %"<header>"* @m_ostr1919, i32 1
 	%r4 = call %oop @"m_string->symbol.code"(%oop %r3)
 	%r6 = call %oop @m_environment-define.code(%oop %r2, %oop %r4, %oop %r1)
 	store %oop %r1, %oop* %t0
@@ -41211,7 +41256,7 @@ L4:
 	store %oop %r61, %oop* %t1
 	%r64 = getelementptr %oop, %oop %r6, %word 1
 	store %oop %r61, %oop %r64
-	%r66 = getelementptr %"<header>", %"<header>"* @m_ostr1909, i32 1
+	%r66 = getelementptr %"<header>", %"<header>"* @m_ostr1921, i32 1
 	%r67 = load %oop, %oop* %t2
 	%r68 = call %oop @"m_string=.code"(%oop %r66, %oop %r67)
 	%r70 = icmp ne %oop %r68, null
@@ -41234,7 +41279,7 @@ L7:
 	%r89 = call %oop @m_set-variable-value.code(%oop %r86, %oop %r87, %oop %r88)
 	br label %L9
 L8:
-	%r91 = getelementptr %"<header>", %"<header>"* @m_ostr1911, i32 1
+	%r91 = getelementptr %"<header>", %"<header>"* @m_ostr1923, i32 1
 	%r92 = load %oop, %oop* %t2
 	%r93 = call %oop @"m_string=.code"(%oop %r91, %oop %r92)
 	%r95 = icmp ne %oop %r93, null
@@ -41242,14 +41287,14 @@ L8:
 L10:
 	%r96 = inttoptr %word 1 to %oop
 	%r97 = inttoptr %word 2 to %oop
-	%r98 = getelementptr [89 x i8], [89 x i8]* @m_cstr1912, %word 0, %word 0
+	%r98 = getelementptr [89 x i8], [89 x i8]* @m_cstr1924, %word 0, %word 0
 	%r100 = inttoptr %word 88 to %oop
 	%r101 = call %oop asm sideeffect "syscall",
 	"={rax}, {rax}, {rdi}, {rsi}, {rdx},~{rdi},~{rsi},~{rdx},~{r10},~{r8},~{r9},~{rcx},~{r11},~{memory}"
 	(%oop %r96, %oop %r97, %oop %r98, %oop %r100)
 	br label %L12
 L11:
-	%r102 = getelementptr %"<header>", %"<header>"* @m_ostr1914, i32 1
+	%r102 = getelementptr %"<header>", %"<header>"* @m_ostr1926, i32 1
 	%r103 = load %oop, %oop* %t2
 	%r104 = call %oop @"m_string=.code"(%oop %r102, %oop %r103)
 	%r106 = icmp ne %oop %r104, null
@@ -41272,7 +41317,7 @@ L13:
 	%r125 = call %oop @m_set-variable-value.code(%oop %r122, %oop %r123, %oop %r124)
 	br label %L15
 L14:
-	%r127 = getelementptr %"<header>", %"<header>"* @m_ostr1916, i32 1
+	%r127 = getelementptr %"<header>", %"<header>"* @m_ostr1928, i32 1
 	%r128 = load %oop, %oop* %t2
 	%r129 = call %oop @"m_string=.code"(%oop %r127, %oop %r128)
 	%r131 = icmp ne %oop %r129, null
@@ -41280,14 +41325,14 @@ L14:
 L16:
 	%r132 = inttoptr %word 1 to %oop
 	%r133 = inttoptr %word 2 to %oop
-	%r134 = getelementptr [50 x i8], [50 x i8]* @m_cstr1917, %word 0, %word 0
+	%r134 = getelementptr [50 x i8], [50 x i8]* @m_cstr1929, %word 0, %word 0
 	%r136 = inttoptr %word 49 to %oop
 	%r137 = call %oop asm sideeffect "syscall",
 	"={rax}, {rax}, {rdi}, {rsi}, {rdx},~{rdi},~{rsi},~{rdx},~{r10},~{r8},~{r9},~{rcx},~{r11},~{memory}"
 	(%oop %r132, %oop %r133, %oop %r134, %oop %r136)
 	br label %L18
 L17:
-	%r138 = getelementptr %"<header>", %"<header>"* @m_ostr1919, i32 1
+	%r138 = getelementptr %"<header>", %"<header>"* @m_ostr1931, i32 1
 	%r139 = load %oop, %oop* %t2
 	%r140 = call %oop @"m_string=.code"(%oop %r138, %oop %r139)
 	%r142 = icmp ne %oop %r140, null
@@ -41303,7 +41348,7 @@ L19:
 	%r152 = call %oop @m_repl-stream.code(%oop %r145, %oop %r149, %oop %r151)
 	br label %L21
 L20:
-	%r154 = getelementptr %"<header>", %"<header>"* @m_ostr1921, i32 1
+	%r154 = getelementptr %"<header>", %"<header>"* @m_ostr1933, i32 1
 	%r155 = load %oop, %oop* %t2
 	%r156 = call %oop @"m_string=.code"(%oop %r154, %oop %r155)
 	%r158 = icmp ne %oop %r156, null
@@ -41320,7 +41365,7 @@ L26:
 	%r165 = call %oop @m_fatal-prologue.code()
 	%r167 = inttoptr %word 1 to %oop
 	%r168 = inttoptr %word 2 to %oop
-	%r169 = getelementptr [28 x i8], [28 x i8]* @m_cstr1922, %word 0, %word 0
+	%r169 = getelementptr [28 x i8], [28 x i8]* @m_cstr1934, %word 0, %word 0
 	%r171 = inttoptr %word 27 to %oop
 	%r172 = call %oop asm sideeffect "syscall",
 	"={rax}, {rax}, {rdi}, {rsi}, {rdx},~{rdi},~{rsi},~{rdx},~{r10},~{r8},~{r9},~{rcx},~{r11},~{memory}"
@@ -41357,7 +41402,7 @@ L27:
 	%r206 = call %oop @"m_gc/pop-root.code"(%oop %r204)
 	br label %L24
 L23:
-	%r208 = getelementptr %"<header>", %"<header>"* @m_ostr1924, i32 1
+	%r208 = getelementptr %"<header>", %"<header>"* @m_ostr1936, i32 1
 	%r209 = load %oop, %oop* %t2
 	%r210 = call %oop @"m_string=.code"(%oop %r208, %oop %r209)
 	%r212 = icmp ne %oop %r210, null
@@ -41384,7 +41429,7 @@ L32:
 	%r228 = call %oop @m_fatal-prologue.code()
 	%r230 = inttoptr %word 1 to %oop
 	%r231 = inttoptr %word 2 to %oop
-	%r232 = getelementptr [32 x i8], [32 x i8]* @m_cstr1925, %word 0, %word 0
+	%r232 = getelementptr [32 x i8], [32 x i8]* @m_cstr1937, %word 0, %word 0
 	%r234 = inttoptr %word 31 to %oop
 	%r235 = call %oop asm sideeffect "syscall",
 	"={rax}, {rax}, {rdi}, {rsi}, {rdx},~{rdi},~{rsi},~{rdx},~{r10},~{r8},~{r9},~{rcx},~{r11},~{memory}"
@@ -41431,7 +41476,7 @@ L36:
 	br label %L38
 L37:
 	%r276 = load %oop, %oop* %t5
-	%r277 = getelementptr %"<header>", %"<header>"* @m_ostr1927, i32 1
+	%r277 = getelementptr %"<header>", %"<header>"* @m_ostr1939, i32 1
 	%r278 = call %oop @"m_string=.code"(%oop %r276, %oop %r277)
 	%r280 = icmp ne %oop %r278, null
 	br i1 %r280, label %L39, label %L40
@@ -41485,7 +41530,7 @@ L45:
 	%r327 = load %oop, %oop* @"m_*maru*"
 	%r328 = load %oop, %oop* @"m_symbol/*debug-output*"
 	%r329 = call %oop @m_variable-value.code(%oop %r327, %oop %r328)
-	%r331 = getelementptr %"<header>", %"<header>"* @m_ostr1929, i32 1
+	%r331 = getelementptr %"<header>", %"<header>"* @m_ostr1941, i32 1
 	%r332 = inttoptr %word 0 to %oop
 	%r333 = call %oop @m_do-print.code(%oop %r329, %oop %r331, %oop %r332)
 	%r335 = load %oop, %oop* @"m_*maru*"
@@ -41496,7 +41541,7 @@ L45:
 	%r342 = load %oop, %oop* @"m_*maru*"
 	%r343 = load %oop, %oop* @"m_symbol/*debug-output*"
 	%r344 = call %oop @m_variable-value.code(%oop %r342, %oop %r343)
-	%r346 = getelementptr %"<header>", %"<header>"* @m_ostr1931, i32 1
+	%r346 = getelementptr %"<header>", %"<header>"* @m_ostr1943, i32 1
 	%r347 = call %oop @m_do-print.code(%oop %r344, %oop %r346, %oop %r332)
 	br label %L47
 L46:
@@ -41532,7 +41577,7 @@ L48:
 	%r377 = load %oop, %oop* @"m_*maru*"
 	%r378 = load %oop, %oop* @"m_symbol/*debug-output*"
 	%r379 = call %oop @m_variable-value.code(%oop %r377, %oop %r378)
-	%r381 = getelementptr %"<header>", %"<header>"* @m_ostr1933, i32 1
+	%r381 = getelementptr %"<header>", %"<header>"* @m_ostr1945, i32 1
 	%r382 = inttoptr %word 0 to %oop
 	%r383 = call %oop @m_do-print.code(%oop %r379, %oop %r381, %oop %r382)
 	%r385 = load %oop, %oop* @"m_*maru*"
@@ -41611,11 +41656,11 @@ L6:
 	%r454 = load %oop, %oop* %t0
 	ret %oop %r454
 }
-@m_cstr1934 = private unnamed_addr constant [31 x i8] c"process-command-line-arguments\00"
-@m_ostr1935 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 61, ptr bitcast ([31 x i8]* @m_cstr1934 to ptr) }}
-@m_process-command-line-arguments = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @m_process-command-line-arguments.code to %oop), %"<string-h>"* @m_ostr1935 }}
-@m_cstr1936 = private unnamed_addr constant [11 x i8] c"<variable>\00"
-@m_ostr1937 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 21, ptr bitcast ([11 x i8]* @m_cstr1936 to ptr) }}
+@m_cstr1946 = private unnamed_addr constant [31 x i8] c"process-command-line-arguments\00"
+@m_ostr1947 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 61, ptr bitcast ([31 x i8]* @m_cstr1946 to ptr) }}
+@m_process-command-line-arguments = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @m_process-command-line-arguments.code to %oop), %"<string-h>"* @m_ostr1947 }}
+@m_cstr1948 = private unnamed_addr constant [11 x i8] c"<variable>\00"
+@m_ostr1949 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 21, ptr bitcast ([11 x i8]* @m_cstr1948 to ptr) }}
 define %oop @"m_define/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -41651,7 +41696,7 @@ L5:
 	%r29 = call %oop @"m_%error.code"(%oop %r28)
 	%r31 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r32 = call %oop @"m_%error.code"(%oop %r31)
-	%r34 = getelementptr %"<header>", %"<header>"* @m_ostr1937, i32 1
+	%r34 = getelementptr %"<header>", %"<header>"* @m_ostr1949, i32 1
 	%r35 = call %oop @"m_%error.code"(%oop %r34)
 	%r37 = call %oop @m_error-epilogue.code()
 	br label %L4
@@ -41765,9 +41810,9 @@ L20:
 	%r130 = phi %oop [ %r122, %L18 ], [ %r129, %L19 ]
 	ret %oop %r75
 }
-@m_cstr1938 = private unnamed_addr constant [22 x i8] c"define/evaluator-stub\00"
-@m_ostr1939 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 43, ptr bitcast ([22 x i8]* @m_cstr1938 to ptr) }}
-@"m_define/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_define/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1939 }}
+@m_cstr1950 = private unnamed_addr constant [22 x i8] c"define/evaluator-stub\00"
+@m_ostr1951 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 43, ptr bitcast ([22 x i8]* @m_cstr1950 to ptr) }}
+@"m_define/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_define/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1951 }}
 define %oop @"m_eval/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -41824,11 +41869,11 @@ L9:
 	%r49 = load %oop, %oop* %t0
 	ret %oop %r49
 }
-@m_cstr1940 = private unnamed_addr constant [20 x i8] c"eval/evaluator-stub\00"
-@m_ostr1941 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr1940 to ptr) }}
-@"m_eval/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_eval/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1941 }}
-@m_cstr1942 = private unnamed_addr constant [50 x i8] c"lambda vm-function: parameters is of wrong type: \00"
-@m_ostr1943 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 99, ptr bitcast ([50 x i8]* @m_cstr1942 to ptr) }}
+@m_cstr1952 = private unnamed_addr constant [20 x i8] c"eval/evaluator-stub\00"
+@m_ostr1953 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr1952 to ptr) }}
+@"m_eval/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_eval/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1953 }}
+@m_cstr1954 = private unnamed_addr constant [50 x i8] c"lambda vm-function: parameters is of wrong type: \00"
+@m_ostr1955 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 99, ptr bitcast ([50 x i8]* @m_cstr1954 to ptr) }}
 define %oop @"m_lambda/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t3 = alloca %oop
@@ -41927,7 +41972,7 @@ L10:
 	br i1 %r86, label %L9, label %L13
 L13:
 	%r87 = call %oop @m_error-prologue.code()
-	%r89 = getelementptr %"<header>", %"<header>"* @m_ostr1943, i32 1
+	%r89 = getelementptr %"<header>", %"<header>"* @m_ostr1955, i32 1
 	%r90 = call %oop @"m_%error.code"(%oop %r89)
 	%r92 = load %oop, %oop* %t2
 	%r93 = call %oop @"m_%error.code"(%oop %r92)
@@ -41941,9 +41986,9 @@ L9:
 	%r101 = tail call %oop @m_expr.code(%oop %r98, %oop %r99, %oop %r100, %oop %-ctx-)
 	ret %oop %r101
 }
-@m_cstr1944 = private unnamed_addr constant [22 x i8] c"lambda/evaluator-stub\00"
-@m_ostr1945 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 43, ptr bitcast ([22 x i8]* @m_cstr1944 to ptr) }}
-@"m_lambda/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_lambda/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1945 }}
+@m_cstr1956 = private unnamed_addr constant [22 x i8] c"lambda/evaluator-stub\00"
+@m_ostr1957 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 43, ptr bitcast ([22 x i8]* @m_cstr1956 to ptr) }}
+@"m_lambda/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_lambda/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1957 }}
 define %oop @"m_let/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t3 = alloca %oop
@@ -42087,11 +42132,11 @@ L18:
 	%r114 = call %oop @"m_gc/pop-root.code"(%oop %r112)
 	ret %oop %r111
 }
-@m_cstr1946 = private unnamed_addr constant [19 x i8] c"let/evaluator-stub\00"
-@m_ostr1947 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1946 to ptr) }}
-@"m_let/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_let/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1947 }}
-@m_cstr1948 = private unnamed_addr constant [4 x i8] c"var\00"
-@m_ostr1949 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 7, ptr bitcast ([4 x i8]* @m_cstr1948 to ptr) }}
+@m_cstr1958 = private unnamed_addr constant [19 x i8] c"let/evaluator-stub\00"
+@m_ostr1959 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1958 to ptr) }}
+@"m_let/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_let/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1959 }}
+@m_cstr1960 = private unnamed_addr constant [4 x i8] c"var\00"
+@m_ostr1961 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 7, ptr bitcast ([4 x i8]* @m_cstr1960 to ptr) }}
 define %oop @"m_set/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42126,11 +42171,11 @@ L5:
 	%r23 = call %oop @"m_%error.code"(%oop %r22)
 	%r25 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r26 = call %oop @"m_%error.code"(%oop %r25)
-	%r28 = getelementptr %"<header>", %"<header>"* @m_ostr1949, i32 1
+	%r28 = getelementptr %"<header>", %"<header>"* @m_ostr1961, i32 1
 	%r29 = call %oop @"m_%error.code"(%oop %r28)
 	%r31 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r32 = call %oop @"m_%error.code"(%oop %r31)
-	%r34 = getelementptr %"<header>", %"<header>"* @m_ostr1937, i32 1
+	%r34 = getelementptr %"<header>", %"<header>"* @m_ostr1949, i32 1
 	%r35 = call %oop @"m_%error.code"(%oop %r34)
 	%r37 = call %oop @m_error-epilogue.code()
 	br label %L4
@@ -42259,9 +42304,9 @@ L14:
 	%r165 = call %oop @"m_gc/pop-root.code"(%oop %r163)
 	ret %oop %r162
 }
-@m_cstr1950 = private unnamed_addr constant [19 x i8] c"set/evaluator-stub\00"
-@m_ostr1951 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1950 to ptr) }}
-@"m_set/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1951 }}
+@m_cstr1962 = private unnamed_addr constant [19 x i8] c"set/evaluator-stub\00"
+@m_ostr1963 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1962 to ptr) }}
+@"m_set/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1963 }}
 define %oop @"m_while/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42292,11 +42337,11 @@ L2:
 L3:
 	ret %oop %r16
 }
-@m_cstr1952 = private unnamed_addr constant [21 x i8] c"while/evaluator-stub\00"
-@m_ostr1953 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 41, ptr bitcast ([21 x i8]* @m_cstr1952 to ptr) }}
-@"m_while/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_while/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1953 }}
-@m_cstr1954 = private unnamed_addr constant [3 x i8] c"if\00"
-@m_ostr1955 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr1954 to ptr) }}
+@m_cstr1964 = private unnamed_addr constant [21 x i8] c"while/evaluator-stub\00"
+@m_ostr1965 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 41, ptr bitcast ([21 x i8]* @m_cstr1964 to ptr) }}
+@"m_while/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_while/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1965 }}
+@m_cstr1966 = private unnamed_addr constant [3 x i8] c"if\00"
+@m_ostr1967 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr1966 to ptr) }}
 define %oop @"m_if/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t3 = alloca %oop
@@ -42324,7 +42369,7 @@ L1:
 	store %oop %r13, %oop* %t0
 	br label %L3
 L2:
-	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr1955, i32 1
+	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr1967, i32 1
 	%r17 = call %oop @"m_%not-enough-arguments.code"(%oop %r16, %oop %-args-)
 	br label %L3
 L3:
@@ -42344,7 +42389,7 @@ L4:
 	store %oop %r31, %oop* %t0
 	br label %L6
 L5:
-	%r34 = getelementptr %"<header>", %"<header>"* @m_ostr1955, i32 1
+	%r34 = getelementptr %"<header>", %"<header>"* @m_ostr1967, i32 1
 	%r35 = call %oop @"m_%not-enough-arguments.code"(%oop %r34, %oop %-args-)
 	br label %L6
 L6:
@@ -42385,9 +42430,9 @@ L9:
 	%r62 = phi %oop [ %r44, %L7 ], [ %r61, %L12 ]
 	ret %oop %r62
 }
-@m_cstr1956 = private unnamed_addr constant [18 x i8] c"if/evaluator-stub\00"
-@m_ostr1957 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 35, ptr bitcast ([18 x i8]* @m_cstr1956 to ptr) }}
-@"m_if/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_if/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1957 }}
+@m_cstr1968 = private unnamed_addr constant [18 x i8] c"if/evaluator-stub\00"
+@m_ostr1969 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 35, ptr bitcast ([18 x i8]* @m_cstr1968 to ptr) }}
+@"m_if/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_if/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1969 }}
 define %oop @"m_or/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42421,9 +42466,9 @@ L2:
 L3:
 	ret %oop %r18
 }
-@m_cstr1958 = private unnamed_addr constant [18 x i8] c"or/evaluator-stub\00"
-@m_ostr1959 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 35, ptr bitcast ([18 x i8]* @m_cstr1958 to ptr) }}
-@"m_or/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_or/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1959 }}
+@m_cstr1970 = private unnamed_addr constant [18 x i8] c"or/evaluator-stub\00"
+@m_ostr1971 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 35, ptr bitcast ([18 x i8]* @m_cstr1970 to ptr) }}
+@"m_or/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_or/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1971 }}
 define %oop @"m_and/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42458,9 +42503,9 @@ L3:
 	%r21 = load %oop, %oop* %t1
 	ret %oop %r21
 }
-@m_cstr1960 = private unnamed_addr constant [19 x i8] c"and/evaluator-stub\00"
-@m_ostr1961 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1960 to ptr) }}
-@"m_and/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_and/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1961 }}
+@m_cstr1972 = private unnamed_addr constant [19 x i8] c"and/evaluator-stub\00"
+@m_ostr1973 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1972 to ptr) }}
+@"m_and/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_and/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1973 }}
 define %oop @"m_quote/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -42503,11 +42548,11 @@ L6:
 	%r27 = load %oop, %oop* %t1
 	ret %oop %r27
 }
-@m_cstr1962 = private unnamed_addr constant [21 x i8] c"quote/evaluator-stub\00"
-@m_ostr1963 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 41, ptr bitcast ([21 x i8]* @m_cstr1962 to ptr) }}
-@"m_quote/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_quote/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1963 }}
-@m_cstr1964 = private unnamed_addr constant [4 x i8] c"not\00"
-@m_ostr1965 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 7, ptr bitcast ([4 x i8]* @m_cstr1964 to ptr) }}
+@m_cstr1974 = private unnamed_addr constant [21 x i8] c"quote/evaluator-stub\00"
+@m_ostr1975 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 41, ptr bitcast ([21 x i8]* @m_cstr1974 to ptr) }}
+@"m_quote/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_quote/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1975 }}
+@m_cstr1976 = private unnamed_addr constant [4 x i8] c"not\00"
+@m_ostr1977 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 7, ptr bitcast ([4 x i8]* @m_cstr1976 to ptr) }}
 define %oop @"m_not/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -42530,7 +42575,7 @@ L1:
 	store %oop %r13, %oop* %t0
 	br label %L3
 L2:
-	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr1965, i32 1
+	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr1977, i32 1
 	%r17 = call %oop @"m_%not-enough-arguments.code"(%oop %r16, %oop %-args-)
 	br label %L3
 L3:
@@ -42539,7 +42584,7 @@ L3:
 	%r21 = icmp ne %oop %r20, null
 	br i1 %r21, label %L4, label %L5
 L4:
-	%r22 = getelementptr %"<header>", %"<header>"* @m_ostr1965, i32 1
+	%r22 = getelementptr %"<header>", %"<header>"* @m_ostr1977, i32 1
 	%r23 = call %oop @"m_%too-many-arguments.code"(%oop %r22, %oop %-args-)
 	br label %L6
 L5:
@@ -42560,9 +42605,9 @@ L9:
 	%r31 = phi %oop [ %r29, %L7 ], [ %r30, %L8 ]
 	ret %oop %r31
 }
-@m_cstr1966 = private unnamed_addr constant [19 x i8] c"not/evaluator-stub\00"
-@m_ostr1967 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1966 to ptr) }}
-@"m_not/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_not/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1967 }}
+@m_cstr1978 = private unnamed_addr constant [19 x i8] c"not/evaluator-stub\00"
+@m_ostr1979 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 37, ptr bitcast ([19 x i8]* @m_cstr1978 to ptr) }}
+@"m_not/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_not/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1979 }}
 define %oop @"m_-/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42623,9 +42668,9 @@ L8:
 	%r49 = inttoptr %word %r50 to %oop
 	ret %oop %r49
 }
-@m_cstr1968 = private unnamed_addr constant [17 x i8] c"-/evaluator-stub\00"
-@m_ostr1969 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1968 to ptr) }}
-@"m_-/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_-/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1969 }}
+@m_cstr1980 = private unnamed_addr constant [17 x i8] c"-/evaluator-stub\00"
+@m_ostr1981 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1980 to ptr) }}
+@"m_-/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_-/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1981 }}
 define %oop @"m_+/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42659,11 +42704,11 @@ L3:
 	%r25 = inttoptr %word %r26 to %oop
 	ret %oop %r25
 }
-@m_cstr1970 = private unnamed_addr constant [17 x i8] c"+/evaluator-stub\00"
-@m_ostr1971 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1970 to ptr) }}
-@"m_+/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_+/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1971 }}
-@m_cstr1972 = private unnamed_addr constant [41 x i8] c"operator '/' needs at least one argument\00"
-@m_ostr1973 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 81, ptr bitcast ([41 x i8]* @m_cstr1972 to ptr) }}
+@m_cstr1982 = private unnamed_addr constant [17 x i8] c"+/evaluator-stub\00"
+@m_ostr1983 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1982 to ptr) }}
+@"m_+/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_+/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1983 }}
+@m_cstr1984 = private unnamed_addr constant [41 x i8] c"operator '/' needs at least one argument\00"
+@m_ostr1985 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 81, ptr bitcast ([41 x i8]* @m_cstr1984 to ptr) }}
 define %oop @"m_//evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42708,7 +42753,7 @@ L6:
 	br label %L3
 L2:
 	%r40 = call %oop @m_error-prologue.code()
-	%r42 = getelementptr %"<header>", %"<header>"* @m_ostr1973, i32 1
+	%r42 = getelementptr %"<header>", %"<header>"* @m_ostr1985, i32 1
 	%r43 = call %oop @"m_%error.code"(%oop %r42)
 	%r45 = call %oop @m_error-epilogue.code()
 	br label %L3
@@ -42716,9 +42761,9 @@ L3:
 	%r47 = phi %oop [ %r36, %L6 ], [ %r45, %L2 ]
 	ret %oop %r47
 }
-@m_cstr1974 = private unnamed_addr constant [17 x i8] c"//evaluator-stub\00"
-@m_ostr1975 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1974 to ptr) }}
-@"m_//evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_//evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1975 }}
+@m_cstr1986 = private unnamed_addr constant [17 x i8] c"//evaluator-stub\00"
+@m_ostr1987 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1986 to ptr) }}
+@"m_//evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_//evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1987 }}
 define %oop @"m_*/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42752,11 +42797,11 @@ L3:
 	%r25 = inttoptr %word %r26 to %oop
 	ret %oop %r25
 }
-@m_cstr1976 = private unnamed_addr constant [17 x i8] c"*/evaluator-stub\00"
-@m_ostr1977 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1976 to ptr) }}
-@"m_*/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_*/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1977 }}
-@m_cstr1978 = private unnamed_addr constant [51 x i8] c"operator 'bitwise-and': called with zero arguments\00"
-@m_ostr1979 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 101, ptr bitcast ([51 x i8]* @m_cstr1978 to ptr) }}
+@m_cstr1988 = private unnamed_addr constant [17 x i8] c"*/evaluator-stub\00"
+@m_ostr1989 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr1988 to ptr) }}
+@"m_*/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_*/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1989 }}
+@m_cstr1990 = private unnamed_addr constant [51 x i8] c"operator 'bitwise-and': called with zero arguments\00"
+@m_ostr1991 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 101, ptr bitcast ([51 x i8]* @m_cstr1990 to ptr) }}
 define %oop @"m_bitwise-and/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42767,7 +42812,7 @@ entry:
 	br i1 %r2, label %L1, label %L2
 L2:
 	%r3 = call %oop @m_error-prologue.code()
-	%r5 = getelementptr %"<header>", %"<header>"* @m_ostr1979, i32 1
+	%r5 = getelementptr %"<header>", %"<header>"* @m_ostr1991, i32 1
 	%r6 = call %oop @"m_%error.code"(%oop %r5)
 	%r8 = call %oop @m_error-epilogue.code()
 	br label %L1
@@ -42807,11 +42852,11 @@ L5:
 	%r44 = inttoptr %word %r45 to %oop
 	ret %oop %r44
 }
-@m_cstr1980 = private unnamed_addr constant [27 x i8] c"bitwise-and/evaluator-stub\00"
-@m_ostr1981 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr1980 to ptr) }}
-@"m_bitwise-and/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_bitwise-and/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1981 }}
-@m_cstr1982 = private unnamed_addr constant [50 x i8] c"operator 'bitwise-or': called with zero arguments\00"
-@m_ostr1983 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 99, ptr bitcast ([50 x i8]* @m_cstr1982 to ptr) }}
+@m_cstr1992 = private unnamed_addr constant [27 x i8] c"bitwise-and/evaluator-stub\00"
+@m_ostr1993 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr1992 to ptr) }}
+@"m_bitwise-and/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_bitwise-and/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1993 }}
+@m_cstr1994 = private unnamed_addr constant [50 x i8] c"operator 'bitwise-or': called with zero arguments\00"
+@m_ostr1995 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 99, ptr bitcast ([50 x i8]* @m_cstr1994 to ptr) }}
 define %oop @"m_bitwise-or/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42822,7 +42867,7 @@ entry:
 	br i1 %r2, label %L1, label %L2
 L2:
 	%r3 = call %oop @m_error-prologue.code()
-	%r5 = getelementptr %"<header>", %"<header>"* @m_ostr1983, i32 1
+	%r5 = getelementptr %"<header>", %"<header>"* @m_ostr1995, i32 1
 	%r6 = call %oop @"m_%error.code"(%oop %r5)
 	%r8 = call %oop @m_error-epilogue.code()
 	br label %L1
@@ -42862,11 +42907,11 @@ L5:
 	%r44 = inttoptr %word %r45 to %oop
 	ret %oop %r44
 }
-@m_cstr1984 = private unnamed_addr constant [26 x i8] c"bitwise-or/evaluator-stub\00"
-@m_ostr1985 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 51, ptr bitcast ([26 x i8]* @m_cstr1984 to ptr) }}
-@"m_bitwise-or/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_bitwise-or/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1985 }}
-@m_cstr1986 = private unnamed_addr constant [51 x i8] c"operator 'bitwise-xor': called with zero arguments\00"
-@m_ostr1987 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 101, ptr bitcast ([51 x i8]* @m_cstr1986 to ptr) }}
+@m_cstr1996 = private unnamed_addr constant [26 x i8] c"bitwise-or/evaluator-stub\00"
+@m_ostr1997 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 51, ptr bitcast ([26 x i8]* @m_cstr1996 to ptr) }}
+@"m_bitwise-or/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_bitwise-or/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1997 }}
+@m_cstr1998 = private unnamed_addr constant [51 x i8] c"operator 'bitwise-xor': called with zero arguments\00"
+@m_ostr1999 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 101, ptr bitcast ([51 x i8]* @m_cstr1998 to ptr) }}
 define %oop @"m_bitwise-xor/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -42877,7 +42922,7 @@ entry:
 	br i1 %r2, label %L1, label %L2
 L2:
 	%r3 = call %oop @m_error-prologue.code()
-	%r5 = getelementptr %"<header>", %"<header>"* @m_ostr1987, i32 1
+	%r5 = getelementptr %"<header>", %"<header>"* @m_ostr1999, i32 1
 	%r6 = call %oop @"m_%error.code"(%oop %r5)
 	%r8 = call %oop @m_error-epilogue.code()
 	br label %L1
@@ -42917,11 +42962,11 @@ L5:
 	%r44 = inttoptr %word %r45 to %oop
 	ret %oop %r44
 }
-@m_cstr1988 = private unnamed_addr constant [27 x i8] c"bitwise-xor/evaluator-stub\00"
-@m_ostr1989 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr1988 to ptr) }}
-@"m_bitwise-xor/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_bitwise-xor/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1989 }}
-@m_cstr1990 = private unnamed_addr constant [12 x i8] c"bitwise-not\00"
-@m_ostr1991 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr1990 to ptr) }}
+@m_cstr2000 = private unnamed_addr constant [27 x i8] c"bitwise-xor/evaluator-stub\00"
+@m_ostr2001 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2000 to ptr) }}
+@"m_bitwise-xor/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_bitwise-xor/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2001 }}
+@m_cstr2002 = private unnamed_addr constant [12 x i8] c"bitwise-not\00"
+@m_ostr2003 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2002 to ptr) }}
 define %oop @"m_bitwise-not/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -42944,7 +42989,7 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr1991, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2003, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
@@ -42969,7 +43014,7 @@ L4:
 	store %oop %r42, %oop* %t0
 	br label %L3
 L2:
-	%r45 = getelementptr %"<header>", %"<header>"* @m_ostr1991, i32 1
+	%r45 = getelementptr %"<header>", %"<header>"* @m_ostr2003, i32 1
 	%r46 = call %oop @"m_%not-enough-arguments.code"(%oop %r45, %oop %-args-)
 	br label %L3
 L3:
@@ -42978,7 +43023,7 @@ L3:
 	%r50 = icmp ne %oop %r49, null
 	br i1 %r50, label %L6, label %L7
 L6:
-	%r51 = getelementptr %"<header>", %"<header>"* @m_ostr1991, i32 1
+	%r51 = getelementptr %"<header>", %"<header>"* @m_ostr2003, i32 1
 	%r52 = call %oop @"m_%too-many-arguments.code"(%oop %r51, %oop %-args-)
 	br label %L8
 L7:
@@ -42994,13 +43039,13 @@ L8:
 	%r67 = inttoptr %word %r68 to %oop
 	ret %oop %r67
 }
-@m_cstr1992 = private unnamed_addr constant [27 x i8] c"bitwise-not/evaluator-stub\00"
-@m_ostr1993 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr1992 to ptr) }}
-@"m_bitwise-not/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_bitwise-not/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1993 }}
-@m_cstr1994 = private unnamed_addr constant [14 x i8] c"bitwise-shift\00"
-@m_ostr1995 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 27, ptr bitcast ([14 x i8]* @m_cstr1994 to ptr) }}
-@m_cstr1996 = private unnamed_addr constant [6 x i8] c"shift\00"
-@m_ostr1997 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr1996 to ptr) }}
+@m_cstr2004 = private unnamed_addr constant [27 x i8] c"bitwise-not/evaluator-stub\00"
+@m_ostr2005 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2004 to ptr) }}
+@"m_bitwise-not/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_bitwise-not/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2005 }}
+@m_cstr2006 = private unnamed_addr constant [14 x i8] c"bitwise-shift\00"
+@m_ostr2007 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 27, ptr bitcast ([14 x i8]* @m_cstr2006 to ptr) }}
+@m_cstr2008 = private unnamed_addr constant [6 x i8] c"shift\00"
+@m_ostr2009 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr2008 to ptr) }}
 define %oop @"m_bitwise-shift/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -43025,7 +43070,7 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr1995, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2007, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
@@ -43050,7 +43095,7 @@ L4:
 	store %oop %r42, %oop* %t0
 	br label %L3
 L2:
-	%r45 = getelementptr %"<header>", %"<header>"* @m_ostr1995, i32 1
+	%r45 = getelementptr %"<header>", %"<header>"* @m_ostr2007, i32 1
 	%r46 = call %oop @"m_%not-enough-arguments.code"(%oop %r45, %oop %-args-)
 	br label %L3
 L3:
@@ -43070,11 +43115,11 @@ L6:
 	br i1 %r61, label %L9, label %L10
 L10:
 	%r62 = call %oop @m_error-prologue.code()
-	%r64 = getelementptr %"<header>", %"<header>"* @m_ostr1995, i32 1
+	%r64 = getelementptr %"<header>", %"<header>"* @m_ostr2007, i32 1
 	%r65 = call %oop @"m_%error.code"(%oop %r64)
 	%r67 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r68 = call %oop @"m_%error.code"(%oop %r67)
-	%r70 = getelementptr %"<header>", %"<header>"* @m_ostr1997, i32 1
+	%r70 = getelementptr %"<header>", %"<header>"* @m_ostr2009, i32 1
 	%r71 = call %oop @"m_%error.code"(%oop %r70)
 	%r73 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r74 = call %oop @"m_%error.code"(%oop %r73)
@@ -43095,7 +43140,7 @@ L9:
 	store %oop %r89, %oop* %t0
 	br label %L8
 L7:
-	%r92 = getelementptr %"<header>", %"<header>"* @m_ostr1995, i32 1
+	%r92 = getelementptr %"<header>", %"<header>"* @m_ostr2007, i32 1
 	%r93 = call %oop @"m_%not-enough-arguments.code"(%oop %r92, %oop %-args-)
 	br label %L8
 L8:
@@ -43104,7 +43149,7 @@ L8:
 	%r97 = icmp ne %oop %r96, null
 	br i1 %r97, label %L11, label %L12
 L11:
-	%r98 = getelementptr %"<header>", %"<header>"* @m_ostr1995, i32 1
+	%r98 = getelementptr %"<header>", %"<header>"* @m_ostr2007, i32 1
 	%r99 = call %oop @"m_%too-many-arguments.code"(%oop %r98, %oop %-args-)
 	br label %L13
 L12:
@@ -43121,9 +43166,9 @@ L13:
 	%r112 = inttoptr %word %r113 to %oop
 	ret %oop %r112
 }
-@m_cstr1998 = private unnamed_addr constant [29 x i8] c"bitwise-shift/evaluator-stub\00"
-@m_ostr1999 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr1998 to ptr) }}
-@"m_bitwise-shift/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_bitwise-shift/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr1999 }}
+@m_cstr2010 = private unnamed_addr constant [29 x i8] c"bitwise-shift/evaluator-stub\00"
+@m_ostr2011 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2010 to ptr) }}
+@"m_bitwise-shift/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_bitwise-shift/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2011 }}
 define %oop @"m_</evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -43175,9 +43220,9 @@ L6:
 	%r38 = load %oop, %oop* @"m_symbol/true"
 	ret %oop %r38
 }
-@m_cstr2000 = private unnamed_addr constant [17 x i8] c"</evaluator-stub\00"
-@m_ostr2001 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr2000 to ptr) }}
-@"m_</evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_</evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2001 }}
+@m_cstr2012 = private unnamed_addr constant [17 x i8] c"</evaluator-stub\00"
+@m_ostr2013 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr2012 to ptr) }}
+@"m_</evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_</evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2013 }}
 define %oop @"m_<=/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -43229,9 +43274,9 @@ L6:
 	%r38 = load %oop, %oop* @"m_symbol/true"
 	ret %oop %r38
 }
-@m_cstr2002 = private unnamed_addr constant [18 x i8] c"<=/evaluator-stub\00"
-@m_ostr2003 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 35, ptr bitcast ([18 x i8]* @m_cstr2002 to ptr) }}
-@"m_<=/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_<=/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2003 }}
+@m_cstr2014 = private unnamed_addr constant [18 x i8] c"<=/evaluator-stub\00"
+@m_ostr2015 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 35, ptr bitcast ([18 x i8]* @m_cstr2014 to ptr) }}
+@"m_<=/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_<=/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2015 }}
 define %oop @"m_>=/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -43283,9 +43328,9 @@ L6:
 	%r38 = load %oop, %oop* @"m_symbol/true"
 	ret %oop %r38
 }
-@m_cstr2004 = private unnamed_addr constant [18 x i8] c">=/evaluator-stub\00"
-@m_ostr2005 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 35, ptr bitcast ([18 x i8]* @m_cstr2004 to ptr) }}
-@"m_>=/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_>=/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2005 }}
+@m_cstr2016 = private unnamed_addr constant [18 x i8] c">=/evaluator-stub\00"
+@m_ostr2017 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 35, ptr bitcast ([18 x i8]* @m_cstr2016 to ptr) }}
+@"m_>=/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_>=/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2017 }}
 define %oop @"m_>/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -43337,9 +43382,9 @@ L6:
 	%r38 = load %oop, %oop* @"m_symbol/true"
 	ret %oop %r38
 }
-@m_cstr2006 = private unnamed_addr constant [17 x i8] c">/evaluator-stub\00"
-@m_ostr2007 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr2006 to ptr) }}
-@"m_>/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_>/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2007 }}
+@m_cstr2018 = private unnamed_addr constant [17 x i8] c">/evaluator-stub\00"
+@m_ostr2019 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr2018 to ptr) }}
+@"m_>/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_>/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2019 }}
 define %oop @"m_=/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%r3 = getelementptr %oop, %oop %-args-, %word 0
@@ -43452,13 +43497,13 @@ L3:
 	%r102 = phi %oop [ %r39, %L4 ], [ %r101, %L10 ]
 	ret %oop %r102
 }
-@m_cstr2008 = private unnamed_addr constant [17 x i8] c"=/evaluator-stub\00"
-@m_ostr2009 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr2008 to ptr) }}
-@"m_=/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_=/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2009 }}
-@m_cstr2010 = private unnamed_addr constant [5 x i8] c"exit\00"
-@m_ostr2011 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr2010 to ptr) }}
-@m_cstr2012 = private unnamed_addr constant [10 x i8] c"exit-code\00"
-@m_ostr2013 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2012 to ptr) }}
+@m_cstr2020 = private unnamed_addr constant [17 x i8] c"=/evaluator-stub\00"
+@m_ostr2021 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr2020 to ptr) }}
+@"m_=/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_=/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2021 }}
+@m_cstr2022 = private unnamed_addr constant [5 x i8] c"exit\00"
+@m_ostr2023 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr2022 to ptr) }}
+@m_cstr2024 = private unnamed_addr constant [10 x i8] c"exit-code\00"
+@m_ostr2025 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2024 to ptr) }}
 define %oop @"m_exit/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -43481,11 +43526,11 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2011, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2023, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
-	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2013, i32 1
+	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2025, i32 1
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
@@ -43515,7 +43560,7 @@ L3:
 	%r48 = icmp ne %oop %r47, null
 	br i1 %r48, label %L6, label %L7
 L6:
-	%r49 = getelementptr %"<header>", %"<header>"* @m_ostr2011, i32 1
+	%r49 = getelementptr %"<header>", %"<header>"* @m_ostr2023, i32 1
 	%r50 = call %oop @"m_%too-many-arguments.code"(%oop %r49, %oop %-args-)
 	br label %L8
 L7:
@@ -43528,9 +43573,9 @@ L8:
 	%r58 = tail call %oop @"m_platform/halt.code"(%oop %r57)
 	ret %oop %r58
 }
-@m_cstr2014 = private unnamed_addr constant [20 x i8] c"exit/evaluator-stub\00"
-@m_ostr2015 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr2014 to ptr) }}
-@"m_exit/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_exit/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2015 }}
+@m_cstr2026 = private unnamed_addr constant [20 x i8] c"exit/evaluator-stub\00"
+@m_ostr2027 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr2026 to ptr) }}
+@"m_exit/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_exit/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2027 }}
 define %oop @"m_warn/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -43556,9 +43601,9 @@ L3:
 	%r16 = tail call %oop @"m_platform/flush-streams.code"()
 	ret %oop %r16
 }
-@m_cstr2016 = private unnamed_addr constant [20 x i8] c"warn/evaluator-stub\00"
-@m_ostr2017 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr2016 to ptr) }}
-@"m_warn/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_warn/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2017 }}
+@m_cstr2028 = private unnamed_addr constant [20 x i8] c"warn/evaluator-stub\00"
+@m_ostr2029 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr2028 to ptr) }}
+@"m_warn/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_warn/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2029 }}
 define %oop @"m_type-of/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -43606,9 +43651,9 @@ L6:
 	%r35 = inttoptr %word %r36 to %oop
 	ret %oop %r35
 }
-@m_cstr2018 = private unnamed_addr constant [23 x i8] c"type-of/evaluator-stub\00"
-@m_ostr2019 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2018 to ptr) }}
-@"m_type-of/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_type-of/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2019 }}
+@m_cstr2030 = private unnamed_addr constant [23 x i8] c"type-of/evaluator-stub\00"
+@m_ostr2031 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2030 to ptr) }}
+@"m_type-of/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_type-of/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2031 }}
 define %oop @"m_string?/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -43659,9 +43704,9 @@ L7:
 	%r32 = phi %oop [ %r31, %L8 ], [ %r28, %L6 ]
 	ret %oop %r32
 }
-@m_cstr2020 = private unnamed_addr constant [23 x i8] c"string?/evaluator-stub\00"
-@m_ostr2021 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2020 to ptr) }}
-@"m_string?/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string?/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2021 }}
+@m_cstr2032 = private unnamed_addr constant [23 x i8] c"string?/evaluator-stub\00"
+@m_ostr2033 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2032 to ptr) }}
+@"m_string?/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string?/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2033 }}
 define %oop @"m_symbol?/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -43712,9 +43757,9 @@ L7:
 	%r32 = phi %oop [ %r31, %L8 ], [ %r28, %L6 ]
 	ret %oop %r32
 }
-@m_cstr2022 = private unnamed_addr constant [23 x i8] c"symbol?/evaluator-stub\00"
-@m_ostr2023 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2022 to ptr) }}
-@"m_symbol?/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_symbol?/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2023 }}
+@m_cstr2034 = private unnamed_addr constant [23 x i8] c"symbol?/evaluator-stub\00"
+@m_ostr2035 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2034 to ptr) }}
+@"m_symbol?/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_symbol?/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2035 }}
 define %oop @"m_pair?/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -43765,9 +43810,9 @@ L7:
 	%r32 = phi %oop [ %r31, %L8 ], [ %r28, %L6 ]
 	ret %oop %r32
 }
-@m_cstr2024 = private unnamed_addr constant [21 x i8] c"pair?/evaluator-stub\00"
-@m_ostr2025 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 41, ptr bitcast ([21 x i8]* @m_cstr2024 to ptr) }}
-@"m_pair?/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_pair?/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2025 }}
+@m_cstr2036 = private unnamed_addr constant [21 x i8] c"pair?/evaluator-stub\00"
+@m_ostr2037 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 41, ptr bitcast ([21 x i8]* @m_cstr2036 to ptr) }}
+@"m_pair?/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_pair?/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2037 }}
 define %oop @"m_array?/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -43818,22 +43863,22 @@ L7:
 	%r32 = phi %oop [ %r31, %L8 ], [ %r28, %L6 ]
 	ret %oop %r32
 }
-@m_cstr2026 = private unnamed_addr constant [22 x i8] c"array?/evaluator-stub\00"
-@m_ostr2027 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 43, ptr bitcast ([22 x i8]* @m_cstr2026 to ptr) }}
-@"m_array?/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_array?/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2027 }}
+@m_cstr2038 = private unnamed_addr constant [22 x i8] c"array?/evaluator-stub\00"
+@m_ostr2039 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 43, ptr bitcast ([22 x i8]* @m_cstr2038 to ptr) }}
+@"m_array?/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_array?/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2039 }}
 define %oop @m_set-car.code(%oop %pair, %oop %value) {
 entry:
 	%r2 = getelementptr %oop, %oop %pair, %word 0
 	store %oop %value, %oop %r2
 	ret %oop %value
 }
-@m_cstr2028 = private unnamed_addr constant [8 x i8] c"set-car\00"
-@m_ostr2029 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 15, ptr bitcast ([8 x i8]* @m_cstr2028 to ptr) }}
-@m_set-car = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @m_set-car.code to %oop), %"<string-h>"* @m_ostr2029 }}
-@m_cstr2030 = private unnamed_addr constant [5 x i8] c"pair\00"
-@m_ostr2031 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr2030 to ptr) }}
-@m_cstr2032 = private unnamed_addr constant [7 x i8] c"<pair>\00"
-@m_ostr2033 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 13, ptr bitcast ([7 x i8]* @m_cstr2032 to ptr) }}
+@m_cstr2040 = private unnamed_addr constant [8 x i8] c"set-car\00"
+@m_ostr2041 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 15, ptr bitcast ([8 x i8]* @m_cstr2040 to ptr) }}
+@m_set-car = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @m_set-car.code to %oop), %"<string-h>"* @m_ostr2041 }}
+@m_cstr2042 = private unnamed_addr constant [5 x i8] c"pair\00"
+@m_ostr2043 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr2042 to ptr) }}
+@m_cstr2044 = private unnamed_addr constant [7 x i8] c"<pair>\00"
+@m_ostr2045 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 13, ptr bitcast ([7 x i8]* @m_cstr2044 to ptr) }}
 define %oop @"m_set-car/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -43858,15 +43903,15 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2029, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2041, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
-	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2031, i32 1
+	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2043, i32 1
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
-	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2033, i32 1
+	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2045, i32 1
 	%r30 = call %oop @"m_%error.code"(%oop %r29)
 	%r32 = call %oop @m_error-epilogue.code()
 	br label %L4
@@ -43878,7 +43923,7 @@ L4:
 	store %oop %r37, %oop* %t0
 	br label %L3
 L2:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2029, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2041, i32 1
 	%r41 = call %oop @"m_%not-enough-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L3
 L3:
@@ -43898,7 +43943,7 @@ L6:
 	store %oop %r55, %oop* %t0
 	br label %L8
 L7:
-	%r58 = getelementptr %"<header>", %"<header>"* @m_ostr2029, i32 1
+	%r58 = getelementptr %"<header>", %"<header>"* @m_ostr2041, i32 1
 	%r59 = call %oop @"m_%not-enough-arguments.code"(%oop %r58, %oop %-args-)
 	br label %L8
 L8:
@@ -43907,7 +43952,7 @@ L8:
 	%r63 = icmp ne %oop %r62, null
 	br i1 %r63, label %L9, label %L10
 L9:
-	%r64 = getelementptr %"<header>", %"<header>"* @m_ostr2029, i32 1
+	%r64 = getelementptr %"<header>", %"<header>"* @m_ostr2041, i32 1
 	%r65 = call %oop @"m_%too-many-arguments.code"(%oop %r64, %oop %-args-)
 	br label %L11
 L10:
@@ -43920,18 +43965,18 @@ L11:
 	%r71 = tail call %oop @m_set-car.code(%oop %r69, %oop %r70)
 	ret %oop %r71
 }
-@m_cstr2034 = private unnamed_addr constant [23 x i8] c"set-car/evaluator-stub\00"
-@m_ostr2035 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2034 to ptr) }}
-@"m_set-car/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-car/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2035 }}
+@m_cstr2046 = private unnamed_addr constant [23 x i8] c"set-car/evaluator-stub\00"
+@m_ostr2047 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2046 to ptr) }}
+@"m_set-car/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-car/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2047 }}
 define %oop @m_set-cdr.code(%oop %pair, %oop %value) {
 entry:
 	%r2 = getelementptr %oop, %oop %pair, %word 1
 	store %oop %value, %oop %r2
 	ret %oop %value
 }
-@m_cstr2036 = private unnamed_addr constant [8 x i8] c"set-cdr\00"
-@m_ostr2037 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 15, ptr bitcast ([8 x i8]* @m_cstr2036 to ptr) }}
-@m_set-cdr = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @m_set-cdr.code to %oop), %"<string-h>"* @m_ostr2037 }}
+@m_cstr2048 = private unnamed_addr constant [8 x i8] c"set-cdr\00"
+@m_ostr2049 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 15, ptr bitcast ([8 x i8]* @m_cstr2048 to ptr) }}
+@m_set-cdr = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @m_set-cdr.code to %oop), %"<string-h>"* @m_ostr2049 }}
 define %oop @"m_set-cdr/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -43956,15 +44001,15 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2037, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2049, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
-	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2031, i32 1
+	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2043, i32 1
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
-	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2033, i32 1
+	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2045, i32 1
 	%r30 = call %oop @"m_%error.code"(%oop %r29)
 	%r32 = call %oop @m_error-epilogue.code()
 	br label %L4
@@ -43976,7 +44021,7 @@ L4:
 	store %oop %r37, %oop* %t0
 	br label %L3
 L2:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2037, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2049, i32 1
 	%r41 = call %oop @"m_%not-enough-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L3
 L3:
@@ -43996,7 +44041,7 @@ L6:
 	store %oop %r55, %oop* %t0
 	br label %L8
 L7:
-	%r58 = getelementptr %"<header>", %"<header>"* @m_ostr2037, i32 1
+	%r58 = getelementptr %"<header>", %"<header>"* @m_ostr2049, i32 1
 	%r59 = call %oop @"m_%not-enough-arguments.code"(%oop %r58, %oop %-args-)
 	br label %L8
 L8:
@@ -44005,7 +44050,7 @@ L8:
 	%r63 = icmp ne %oop %r62, null
 	br i1 %r63, label %L9, label %L10
 L9:
-	%r64 = getelementptr %"<header>", %"<header>"* @m_ostr2037, i32 1
+	%r64 = getelementptr %"<header>", %"<header>"* @m_ostr2049, i32 1
 	%r65 = call %oop @"m_%too-many-arguments.code"(%oop %r64, %oop %-args-)
 	br label %L11
 L10:
@@ -44018,13 +44063,13 @@ L11:
 	%r71 = tail call %oop @m_set-cdr.code(%oop %r69, %oop %r70)
 	ret %oop %r71
 }
-@m_cstr2038 = private unnamed_addr constant [23 x i8] c"set-cdr/evaluator-stub\00"
-@m_ostr2039 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2038 to ptr) }}
-@"m_set-cdr/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-cdr/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2039 }}
-@m_cstr2040 = private unnamed_addr constant [7 x i8] c"oop-at\00"
-@m_ostr2041 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 13, ptr bitcast ([7 x i8]* @m_cstr2040 to ptr) }}
-@m_cstr2042 = private unnamed_addr constant [10 x i8] c"cellindex\00"
-@m_ostr2043 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2042 to ptr) }}
+@m_cstr2050 = private unnamed_addr constant [23 x i8] c"set-cdr/evaluator-stub\00"
+@m_ostr2051 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2050 to ptr) }}
+@"m_set-cdr/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-cdr/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2051 }}
+@m_cstr2052 = private unnamed_addr constant [7 x i8] c"oop-at\00"
+@m_ostr2053 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 13, ptr bitcast ([7 x i8]* @m_cstr2052 to ptr) }}
+@m_cstr2054 = private unnamed_addr constant [10 x i8] c"cellindex\00"
+@m_ostr2055 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2054 to ptr) }}
 define %oop @"m_oop-at/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -44049,7 +44094,7 @@ L1:
 	store %oop %r13, %oop* %t0
 	br label %L3
 L2:
-	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2041, i32 1
+	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2053, i32 1
 	%r17 = call %oop @"m_%not-enough-arguments.code"(%oop %r16, %oop %-args-)
 	br label %L3
 L3:
@@ -44069,11 +44114,11 @@ L4:
 	br i1 %r32, label %L7, label %L8
 L8:
 	%r33 = call %oop @m_error-prologue.code()
-	%r35 = getelementptr %"<header>", %"<header>"* @m_ostr2041, i32 1
+	%r35 = getelementptr %"<header>", %"<header>"* @m_ostr2053, i32 1
 	%r36 = call %oop @"m_%error.code"(%oop %r35)
 	%r38 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r39 = call %oop @"m_%error.code"(%oop %r38)
-	%r41 = getelementptr %"<header>", %"<header>"* @m_ostr2043, i32 1
+	%r41 = getelementptr %"<header>", %"<header>"* @m_ostr2055, i32 1
 	%r42 = call %oop @"m_%error.code"(%oop %r41)
 	%r44 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r45 = call %oop @"m_%error.code"(%oop %r44)
@@ -44094,7 +44139,7 @@ L7:
 	store %oop %r60, %oop* %t0
 	br label %L6
 L5:
-	%r63 = getelementptr %"<header>", %"<header>"* @m_ostr2041, i32 1
+	%r63 = getelementptr %"<header>", %"<header>"* @m_ostr2053, i32 1
 	%r64 = call %oop @"m_%not-enough-arguments.code"(%oop %r63, %oop %-args-)
 	br label %L6
 L6:
@@ -44103,7 +44148,7 @@ L6:
 	%r68 = icmp ne %oop %r67, null
 	br i1 %r68, label %L9, label %L10
 L9:
-	%r69 = getelementptr %"<header>", %"<header>"* @m_ostr2041, i32 1
+	%r69 = getelementptr %"<header>", %"<header>"* @m_ostr2053, i32 1
 	%r70 = call %oop @"m_%too-many-arguments.code"(%oop %r69, %oop %-args-)
 	br label %L11
 L10:
@@ -44118,11 +44163,11 @@ L11:
 	%r77 = load %oop, %oop %r78
 	ret %oop %r77
 }
-@m_cstr2044 = private unnamed_addr constant [22 x i8] c"oop-at/evaluator-stub\00"
-@m_ostr2045 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 43, ptr bitcast ([22 x i8]* @m_cstr2044 to ptr) }}
-@"m_oop-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_oop-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2045 }}
-@m_cstr2046 = private unnamed_addr constant [11 x i8] c"set-oop-at\00"
-@m_ostr2047 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 21, ptr bitcast ([11 x i8]* @m_cstr2046 to ptr) }}
+@m_cstr2056 = private unnamed_addr constant [22 x i8] c"oop-at/evaluator-stub\00"
+@m_ostr2057 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 43, ptr bitcast ([22 x i8]* @m_cstr2056 to ptr) }}
+@"m_oop-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_oop-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2057 }}
+@m_cstr2058 = private unnamed_addr constant [11 x i8] c"set-oop-at\00"
+@m_ostr2059 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 21, ptr bitcast ([11 x i8]* @m_cstr2058 to ptr) }}
 define %oop @"m_set-oop-at/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t3 = alloca %oop
@@ -44149,7 +44194,7 @@ L1:
 	store %oop %r13, %oop* %t0
 	br label %L3
 L2:
-	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2047, i32 1
+	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2059, i32 1
 	%r17 = call %oop @"m_%not-enough-arguments.code"(%oop %r16, %oop %-args-)
 	br label %L3
 L3:
@@ -44169,11 +44214,11 @@ L4:
 	br i1 %r32, label %L7, label %L8
 L8:
 	%r33 = call %oop @m_error-prologue.code()
-	%r35 = getelementptr %"<header>", %"<header>"* @m_ostr2047, i32 1
+	%r35 = getelementptr %"<header>", %"<header>"* @m_ostr2059, i32 1
 	%r36 = call %oop @"m_%error.code"(%oop %r35)
 	%r38 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r39 = call %oop @"m_%error.code"(%oop %r38)
-	%r41 = getelementptr %"<header>", %"<header>"* @m_ostr2043, i32 1
+	%r41 = getelementptr %"<header>", %"<header>"* @m_ostr2055, i32 1
 	%r42 = call %oop @"m_%error.code"(%oop %r41)
 	%r44 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r45 = call %oop @"m_%error.code"(%oop %r44)
@@ -44194,7 +44239,7 @@ L7:
 	store %oop %r60, %oop* %t0
 	br label %L6
 L5:
-	%r63 = getelementptr %"<header>", %"<header>"* @m_ostr2047, i32 1
+	%r63 = getelementptr %"<header>", %"<header>"* @m_ostr2059, i32 1
 	%r64 = call %oop @"m_%not-enough-arguments.code"(%oop %r63, %oop %-args-)
 	br label %L6
 L6:
@@ -44214,7 +44259,7 @@ L9:
 	store %oop %r78, %oop* %t0
 	br label %L11
 L10:
-	%r81 = getelementptr %"<header>", %"<header>"* @m_ostr2047, i32 1
+	%r81 = getelementptr %"<header>", %"<header>"* @m_ostr2059, i32 1
 	%r82 = call %oop @"m_%not-enough-arguments.code"(%oop %r81, %oop %-args-)
 	br label %L11
 L11:
@@ -44223,7 +44268,7 @@ L11:
 	%r86 = icmp ne %oop %r85, null
 	br i1 %r86, label %L12, label %L13
 L12:
-	%r87 = getelementptr %"<header>", %"<header>"* @m_ostr2047, i32 1
+	%r87 = getelementptr %"<header>", %"<header>"* @m_ostr2059, i32 1
 	%r88 = call %oop @"m_%too-many-arguments.code"(%oop %r87, %oop %-args-)
 	br label %L14
 L13:
@@ -44239,9 +44284,9 @@ L14:
 	store %oop %r93, %oop %r96
 	ret %oop %r93
 }
-@m_cstr2048 = private unnamed_addr constant [26 x i8] c"set-oop-at/evaluator-stub\00"
-@m_ostr2049 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 51, ptr bitcast ([26 x i8]* @m_cstr2048 to ptr) }}
-@"m_set-oop-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-oop-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2049 }}
+@m_cstr2060 = private unnamed_addr constant [26 x i8] c"set-oop-at/evaluator-stub\00"
+@m_ostr2061 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 51, ptr bitcast ([26 x i8]* @m_cstr2060 to ptr) }}
+@"m_set-oop-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-oop-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2061 }}
 define %oop @"m_lower-cell->long.code"(%oop %value) {
 entry:
 	%r5 = ptrtoint %oop %value to %word
@@ -44250,9 +44295,9 @@ entry:
 	%r6 = inttoptr %word %r7 to %oop
 	ret %oop %r6
 }
-@m_cstr2050 = private unnamed_addr constant [17 x i8] c"lower-cell->long\00"
-@m_ostr2051 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr2050 to ptr) }}
-@"m_lower-cell->long" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @"m_lower-cell->long.code" to %oop), %"<string-h>"* @m_ostr2051 }}
+@m_cstr2062 = private unnamed_addr constant [17 x i8] c"lower-cell->long\00"
+@m_ostr2063 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr2062 to ptr) }}
+@"m_lower-cell->long" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @"m_lower-cell->long.code" to %oop), %"<string-h>"* @m_ostr2063 }}
 define %oop @"m_lower-cell->long/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -44277,7 +44322,7 @@ L1:
 	br i1 %r16, label %L4, label %L5
 L5:
 	%r20 = call %oop @m_error-prologue.code()
-	%r22 = getelementptr %"<header>", %"<header>"* @m_ostr2051, i32 1
+	%r22 = getelementptr %"<header>", %"<header>"* @m_ostr2063, i32 1
 	%r23 = call %oop @"m_%error.code"(%oop %r22)
 	%r25 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r26 = call %oop @"m_%error.code"(%oop %r25)
@@ -44301,7 +44346,7 @@ L4:
 	store %oop %r47, %oop* %t0
 	br label %L3
 L2:
-	%r50 = getelementptr %"<header>", %"<header>"* @m_ostr2051, i32 1
+	%r50 = getelementptr %"<header>", %"<header>"* @m_ostr2063, i32 1
 	%r51 = call %oop @"m_%not-enough-arguments.code"(%oop %r50, %oop %-args-)
 	br label %L3
 L3:
@@ -44310,7 +44355,7 @@ L3:
 	%r55 = icmp ne %oop %r54, null
 	br i1 %r55, label %L6, label %L7
 L6:
-	%r56 = getelementptr %"<header>", %"<header>"* @m_ostr2051, i32 1
+	%r56 = getelementptr %"<header>", %"<header>"* @m_ostr2063, i32 1
 	%r57 = call %oop @"m_%too-many-arguments.code"(%oop %r56, %oop %-args-)
 	br label %L8
 L7:
@@ -44322,18 +44367,18 @@ L8:
 	%r62 = tail call %oop @"m_lower-cell->long.code"(%oop %r61)
 	ret %oop %r62
 }
-@m_cstr2052 = private unnamed_addr constant [32 x i8] c"lower-cell->long/evaluator-stub\00"
-@m_ostr2053 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 63, ptr bitcast ([32 x i8]* @m_cstr2052 to ptr) }}
-@"m_lower-cell->long/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_lower-cell->long/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2053 }}
+@m_cstr2064 = private unnamed_addr constant [32 x i8] c"lower-cell->long/evaluator-stub\00"
+@m_ostr2065 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 63, ptr bitcast ([32 x i8]* @m_cstr2064 to ptr) }}
+@"m_lower-cell->long/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_lower-cell->long/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2065 }}
 define %oop @"m_long->lower-cell.code"(%oop %value) {
 entry:
 	%r1 = inttoptr %word 20 to %oop
 	%r2 = tail call %oop @"m_%allocate-boxed-word.code"(%oop %r1, %oop %value)
 	ret %oop %r2
 }
-@m_cstr2054 = private unnamed_addr constant [17 x i8] c"long->lower-cell\00"
-@m_ostr2055 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr2054 to ptr) }}
-@"m_long->lower-cell" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @"m_long->lower-cell.code" to %oop), %"<string-h>"* @m_ostr2055 }}
+@m_cstr2066 = private unnamed_addr constant [17 x i8] c"long->lower-cell\00"
+@m_ostr2067 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 33, ptr bitcast ([17 x i8]* @m_cstr2066 to ptr) }}
+@"m_long->lower-cell" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @"m_long->lower-cell.code" to %oop), %"<string-h>"* @m_ostr2067 }}
 define %oop @"m_long->lower-cell/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -44356,7 +44401,7 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2055, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2067, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
@@ -44381,7 +44426,7 @@ L4:
 	store %oop %r42, %oop* %t0
 	br label %L3
 L2:
-	%r45 = getelementptr %"<header>", %"<header>"* @m_ostr2055, i32 1
+	%r45 = getelementptr %"<header>", %"<header>"* @m_ostr2067, i32 1
 	%r46 = call %oop @"m_%not-enough-arguments.code"(%oop %r45, %oop %-args-)
 	br label %L3
 L3:
@@ -44390,7 +44435,7 @@ L3:
 	%r50 = icmp ne %oop %r49, null
 	br i1 %r50, label %L6, label %L7
 L6:
-	%r51 = getelementptr %"<header>", %"<header>"* @m_ostr2055, i32 1
+	%r51 = getelementptr %"<header>", %"<header>"* @m_ostr2067, i32 1
 	%r52 = call %oop @"m_%too-many-arguments.code"(%oop %r51, %oop %-args-)
 	br label %L8
 L7:
@@ -44402,13 +44447,13 @@ L8:
 	%r57 = tail call %oop @"m_long->lower-cell.code"(%oop %r56)
 	ret %oop %r57
 }
-@m_cstr2056 = private unnamed_addr constant [32 x i8] c"long->lower-cell/evaluator-stub\00"
-@m_ostr2057 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 63, ptr bitcast ([32 x i8]* @m_cstr2056 to ptr) }}
-@"m_long->lower-cell/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_long->lower-cell/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2057 }}
-@m_cstr2058 = private unnamed_addr constant [4 x i8] c"arg\00"
-@m_ostr2059 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 7, ptr bitcast ([4 x i8]* @m_cstr2058 to ptr) }}
-@m_cstr2060 = private unnamed_addr constant [8 x i8] c"<array>\00"
-@m_ostr2061 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 15, ptr bitcast ([8 x i8]* @m_cstr2060 to ptr) }}
+@m_cstr2068 = private unnamed_addr constant [32 x i8] c"long->lower-cell/evaluator-stub\00"
+@m_ostr2069 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 63, ptr bitcast ([32 x i8]* @m_cstr2068 to ptr) }}
+@"m_long->lower-cell/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_long->lower-cell/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2069 }}
+@m_cstr2070 = private unnamed_addr constant [4 x i8] c"arg\00"
+@m_ostr2071 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 7, ptr bitcast ([4 x i8]* @m_cstr2070 to ptr) }}
+@m_cstr2072 = private unnamed_addr constant [8 x i8] c"<array>\00"
+@m_ostr2073 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 15, ptr bitcast ([8 x i8]* @m_cstr2072 to ptr) }}
 define %oop @"m_array-length/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -44435,11 +44480,11 @@ L5:
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
-	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2059, i32 1
+	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2071, i32 1
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
-	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2061, i32 1
+	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2073, i32 1
 	%r30 = call %oop @"m_%error.code"(%oop %r29)
 	%r32 = call %oop @m_error-epilogue.code()
 	br label %L4
@@ -44473,9 +44518,9 @@ L8:
 	%r53 = load %oop, %oop %r54
 	ret %oop %r53
 }
-@m_cstr2062 = private unnamed_addr constant [28 x i8] c"array-length/evaluator-stub\00"
-@m_ostr2063 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr2062 to ptr) }}
-@"m_array-length/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_array-length/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2063 }}
+@m_cstr2074 = private unnamed_addr constant [28 x i8] c"array-length/evaluator-stub\00"
+@m_ostr2075 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr2074 to ptr) }}
+@"m_array-length/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_array-length/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2075 }}
 define %oop @"m_string-length/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -44502,7 +44547,7 @@ L5:
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
-	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2059, i32 1
+	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2071, i32 1
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
@@ -44540,13 +44585,13 @@ L8:
 	%r53 = load %oop, %oop %r54
 	ret %oop %r53
 }
-@m_cstr2064 = private unnamed_addr constant [29 x i8] c"string-length/evaluator-stub\00"
-@m_ostr2065 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2064 to ptr) }}
-@"m_string-length/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string-length/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2065 }}
-@m_cstr2066 = private unnamed_addr constant [3 x i8] c"s1\00"
-@m_ostr2067 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr2066 to ptr) }}
-@m_cstr2068 = private unnamed_addr constant [3 x i8] c"s2\00"
-@m_ostr2069 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr2068 to ptr) }}
+@m_cstr2076 = private unnamed_addr constant [29 x i8] c"string-length/evaluator-stub\00"
+@m_ostr2077 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2076 to ptr) }}
+@"m_string-length/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string-length/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2077 }}
+@m_cstr2078 = private unnamed_addr constant [3 x i8] c"s1\00"
+@m_ostr2079 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr2078 to ptr) }}
+@m_cstr2080 = private unnamed_addr constant [3 x i8] c"s2\00"
+@m_ostr2081 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr2080 to ptr) }}
 define %oop @"m_string-compare/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -44575,7 +44620,7 @@ L5:
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
-	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2067, i32 1
+	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2079, i32 1
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
@@ -44615,7 +44660,7 @@ L10:
 	%r60 = call %oop @"m_%error.code"(%oop %r59)
 	%r62 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r63 = call %oop @"m_%error.code"(%oop %r62)
-	%r65 = getelementptr %"<header>", %"<header>"* @m_ostr2069, i32 1
+	%r65 = getelementptr %"<header>", %"<header>"* @m_ostr2081, i32 1
 	%r66 = call %oop @"m_%error.code"(%oop %r65)
 	%r68 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r69 = call %oop @"m_%error.code"(%oop %r68)
@@ -44657,9 +44702,9 @@ L13:
 	%r102 = inttoptr %word %r103 to %oop
 	ret %oop %r102
 }
-@m_cstr2070 = private unnamed_addr constant [30 x i8] c"string-compare/evaluator-stub\00"
-@m_ostr2071 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 59, ptr bitcast ([30 x i8]* @m_cstr2070 to ptr) }}
-@"m_string-compare/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string-compare/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2071 }}
+@m_cstr2082 = private unnamed_addr constant [30 x i8] c"string-compare/evaluator-stub\00"
+@m_ostr2083 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 59, ptr bitcast ([30 x i8]* @m_cstr2082 to ptr) }}
+@"m_string-compare/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string-compare/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2083 }}
 define %oop @"m_array-at/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -44692,7 +44737,7 @@ L5:
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
-	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2061, i32 1
+	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2073, i32 1
 	%r30 = call %oop @"m_%error.code"(%oop %r29)
 	%r32 = call %oop @m_error-epilogue.code()
 	br label %L4
@@ -44771,9 +44816,9 @@ L13:
 	%r100 = tail call %oop @m_array-at.code(%oop %r98, %oop %r99)
 	ret %oop %r100
 }
-@m_cstr2072 = private unnamed_addr constant [24 x i8] c"array-at/evaluator-stub\00"
-@m_ostr2073 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 47, ptr bitcast ([24 x i8]* @m_cstr2072 to ptr) }}
-@"m_array-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_array-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2073 }}
+@m_cstr2084 = private unnamed_addr constant [24 x i8] c"array-at/evaluator-stub\00"
+@m_ostr2085 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 47, ptr bitcast ([24 x i8]* @m_cstr2084 to ptr) }}
+@"m_array-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_array-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2085 }}
 define %oop @"m_string-at/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -44889,11 +44934,11 @@ L13:
 	%r107 = inttoptr %word %r108 to %oop
 	ret %oop %r107
 }
-@m_cstr2074 = private unnamed_addr constant [25 x i8] c"string-at/evaluator-stub\00"
-@m_ostr2075 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr2074 to ptr) }}
-@"m_string-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2075 }}
-@m_cstr2076 = private unnamed_addr constant [8 x i8] c"char-at\00"
-@m_ostr2077 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 15, ptr bitcast ([8 x i8]* @m_cstr2076 to ptr) }}
+@m_cstr2086 = private unnamed_addr constant [25 x i8] c"string-at/evaluator-stub\00"
+@m_ostr2087 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr2086 to ptr) }}
+@"m_string-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2087 }}
+@m_cstr2088 = private unnamed_addr constant [8 x i8] c"char-at\00"
+@m_ostr2089 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 15, ptr bitcast ([8 x i8]* @m_cstr2088 to ptr) }}
 define %oop @"m_char-at/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -44918,7 +44963,7 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2077, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2089, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
@@ -44938,7 +44983,7 @@ L4:
 	store %oop %r37, %oop* %t0
 	br label %L3
 L2:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2077, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2089, i32 1
 	%r41 = call %oop @"m_%not-enough-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L3
 L3:
@@ -44958,7 +45003,7 @@ L6:
 	br i1 %r56, label %L9, label %L10
 L10:
 	%r57 = call %oop @m_error-prologue.code()
-	%r59 = getelementptr %"<header>", %"<header>"* @m_ostr2077, i32 1
+	%r59 = getelementptr %"<header>", %"<header>"* @m_ostr2089, i32 1
 	%r60 = call %oop @"m_%error.code"(%oop %r59)
 	%r62 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r63 = call %oop @"m_%error.code"(%oop %r62)
@@ -44983,7 +45028,7 @@ L9:
 	store %oop %r84, %oop* %t0
 	br label %L8
 L7:
-	%r87 = getelementptr %"<header>", %"<header>"* @m_ostr2077, i32 1
+	%r87 = getelementptr %"<header>", %"<header>"* @m_ostr2089, i32 1
 	%r88 = call %oop @"m_%not-enough-arguments.code"(%oop %r87, %oop %-args-)
 	br label %L8
 L8:
@@ -44992,7 +45037,7 @@ L8:
 	%r92 = icmp ne %oop %r91, null
 	br i1 %r92, label %L11, label %L12
 L11:
-	%r93 = getelementptr %"<header>", %"<header>"* @m_ostr2077, i32 1
+	%r93 = getelementptr %"<header>", %"<header>"* @m_ostr2089, i32 1
 	%r94 = call %oop @"m_%too-many-arguments.code"(%oop %r93, %oop %-args-)
 	br label %L13
 L12:
@@ -45009,9 +45054,9 @@ L13:
 	%r107 = inttoptr %word %r108 to %oop
 	ret %oop %r107
 }
-@m_cstr2078 = private unnamed_addr constant [23 x i8] c"char-at/evaluator-stub\00"
-@m_ostr2079 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2078 to ptr) }}
-@"m_char-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_char-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2079 }}
+@m_cstr2090 = private unnamed_addr constant [23 x i8] c"char-at/evaluator-stub\00"
+@m_ostr2091 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 45, ptr bitcast ([23 x i8]* @m_cstr2090 to ptr) }}
+@"m_char-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_char-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2091 }}
 define %oop @"m_set-array-at/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t3 = alloca %oop
@@ -45046,7 +45091,7 @@ L5:
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
-	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2061, i32 1
+	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2073, i32 1
 	%r30 = call %oop @"m_%error.code"(%oop %r29)
 	%r32 = call %oop @m_error-epilogue.code()
 	br label %L4
@@ -45146,9 +45191,9 @@ L16:
 	%r119 = tail call %oop @m_set-array-at.code(%oop %r116, %oop %r117, %oop %r118)
 	ret %oop %r119
 }
-@m_cstr2080 = private unnamed_addr constant [28 x i8] c"set-array-at/evaluator-stub\00"
-@m_ostr2081 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr2080 to ptr) }}
-@"m_set-array-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-array-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2081 }}
+@m_cstr2092 = private unnamed_addr constant [28 x i8] c"set-array-at/evaluator-stub\00"
+@m_ostr2093 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr2092 to ptr) }}
+@"m_set-array-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-array-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2093 }}
 define %oop @"m_set-string-at/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t3 = alloca %oop
@@ -45313,11 +45358,11 @@ L18:
 	%r157 = inttoptr %word %r158 to %oop
 	ret %oop %r157
 }
-@m_cstr2082 = private unnamed_addr constant [29 x i8] c"set-string-at/evaluator-stub\00"
-@m_ostr2083 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2082 to ptr) }}
-@"m_set-string-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-string-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2083 }}
-@m_cstr2084 = private unnamed_addr constant [12 x i8] c"set-char-at\00"
-@m_ostr2085 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2084 to ptr) }}
+@m_cstr2094 = private unnamed_addr constant [29 x i8] c"set-string-at/evaluator-stub\00"
+@m_ostr2095 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2094 to ptr) }}
+@"m_set-string-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-string-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2095 }}
+@m_cstr2096 = private unnamed_addr constant [12 x i8] c"set-char-at\00"
+@m_ostr2097 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2096 to ptr) }}
 define %oop @"m_set-char-at/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t3 = alloca %oop
@@ -45344,7 +45389,7 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2085, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
@@ -45364,7 +45409,7 @@ L4:
 	store %oop %r37, %oop* %t0
 	br label %L3
 L2:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2085, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
 	%r41 = call %oop @"m_%not-enough-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L3
 L3:
@@ -45384,7 +45429,7 @@ L6:
 	br i1 %r56, label %L9, label %L10
 L10:
 	%r57 = call %oop @m_error-prologue.code()
-	%r59 = getelementptr %"<header>", %"<header>"* @m_ostr2085, i32 1
+	%r59 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
 	%r60 = call %oop @"m_%error.code"(%oop %r59)
 	%r62 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r63 = call %oop @"m_%error.code"(%oop %r62)
@@ -45409,7 +45454,7 @@ L9:
 	store %oop %r84, %oop* %t0
 	br label %L8
 L7:
-	%r87 = getelementptr %"<header>", %"<header>"* @m_ostr2085, i32 1
+	%r87 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
 	%r88 = call %oop @"m_%not-enough-arguments.code"(%oop %r87, %oop %-args-)
 	br label %L8
 L8:
@@ -45429,7 +45474,7 @@ L11:
 	br i1 %r103, label %L14, label %L15
 L15:
 	%r104 = call %oop @m_error-prologue.code()
-	%r106 = getelementptr %"<header>", %"<header>"* @m_ostr2085, i32 1
+	%r106 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
 	%r107 = call %oop @"m_%error.code"(%oop %r106)
 	%r109 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r110 = call %oop @"m_%error.code"(%oop %r109)
@@ -45454,7 +45499,7 @@ L14:
 	store %oop %r131, %oop* %t0
 	br label %L13
 L12:
-	%r134 = getelementptr %"<header>", %"<header>"* @m_ostr2085, i32 1
+	%r134 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
 	%r135 = call %oop @"m_%not-enough-arguments.code"(%oop %r134, %oop %-args-)
 	br label %L13
 L13:
@@ -45463,7 +45508,7 @@ L13:
 	%r139 = icmp ne %oop %r138, null
 	br i1 %r139, label %L16, label %L17
 L16:
-	%r140 = getelementptr %"<header>", %"<header>"* @m_ostr2085, i32 1
+	%r140 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
 	%r141 = call %oop @"m_%too-many-arguments.code"(%oop %r140, %oop %-args-)
 	br label %L18
 L17:
@@ -45482,9 +45527,9 @@ L18:
 	%r157 = inttoptr %word %r158 to %oop
 	ret %oop %r157
 }
-@m_cstr2086 = private unnamed_addr constant [27 x i8] c"set-char-at/evaluator-stub\00"
-@m_ostr2087 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2086 to ptr) }}
-@"m_set-char-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-char-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2087 }}
+@m_cstr2098 = private unnamed_addr constant [27 x i8] c"set-char-at/evaluator-stub\00"
+@m_ostr2099 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2098 to ptr) }}
+@"m_set-char-at/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_set-char-at/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2099 }}
 define %oop @"m_array-insert/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t3 = alloca %oop
@@ -45519,7 +45564,7 @@ L5:
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
-	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2061, i32 1
+	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2073, i32 1
 	%r30 = call %oop @"m_%error.code"(%oop %r29)
 	%r32 = call %oop @m_error-epilogue.code()
 	br label %L4
@@ -45619,9 +45664,9 @@ L16:
 	%r119 = tail call %oop @m_array-insert.code(%oop %r116, %oop %r117, %oop %r118)
 	ret %oop %r119
 }
-@m_cstr2088 = private unnamed_addr constant [28 x i8] c"array-insert/evaluator-stub\00"
-@m_ostr2089 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr2088 to ptr) }}
-@"m_array-insert/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_array-insert/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2089 }}
+@m_cstr2100 = private unnamed_addr constant [28 x i8] c"array-insert/evaluator-stub\00"
+@m_ostr2101 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr2100 to ptr) }}
+@"m_array-insert/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_array-insert/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2101 }}
 define %oop @"m_string-insert/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t3 = alloca %oop
@@ -45786,9 +45831,9 @@ L18:
 	%r157 = inttoptr %word %r158 to %oop
 	ret %oop %r157
 }
-@m_cstr2090 = private unnamed_addr constant [29 x i8] c"string-insert/evaluator-stub\00"
-@m_ostr2091 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2090 to ptr) }}
-@"m_string-insert/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string-insert/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2091 }}
+@m_cstr2102 = private unnamed_addr constant [29 x i8] c"string-insert/evaluator-stub\00"
+@m_ostr2103 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2102 to ptr) }}
+@"m_string-insert/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string-insert/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2103 }}
 define %oop @"m_array-append/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -45821,7 +45866,7 @@ L5:
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
-	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2061, i32 1
+	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2073, i32 1
 	%r30 = call %oop @"m_%error.code"(%oop %r29)
 	%r32 = call %oop @m_error-epilogue.code()
 	br label %L4
@@ -45875,9 +45920,9 @@ L11:
 	%r71 = tail call %oop @m_array-append.code(%oop %r69, %oop %r70)
 	ret %oop %r71
 }
-@m_cstr2092 = private unnamed_addr constant [28 x i8] c"array-append/evaluator-stub\00"
-@m_ostr2093 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr2092 to ptr) }}
-@"m_array-append/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_array-append/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2093 }}
+@m_cstr2104 = private unnamed_addr constant [28 x i8] c"array-append/evaluator-stub\00"
+@m_ostr2105 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr2104 to ptr) }}
+@"m_array-append/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_array-append/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2105 }}
 define %oop @"m_string-append/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -45993,21 +46038,21 @@ L13:
 	%r108 = inttoptr %word %r109 to %oop
 	ret %oop %r108
 }
-@m_cstr2094 = private unnamed_addr constant [29 x i8] c"string-append/evaluator-stub\00"
-@m_ostr2095 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2094 to ptr) }}
-@"m_string-append/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string-append/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2095 }}
+@m_cstr2106 = private unnamed_addr constant [29 x i8] c"string-append/evaluator-stub\00"
+@m_ostr2107 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2106 to ptr) }}
+@"m_string-append/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string-append/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2107 }}
 define %oop @"m_number->string.code"(%oop %num, %oop %radix) {
 entry:
 	%r1 = tail call %oop @"m_long->string*.code"(%oop %num, %oop %radix)
 	ret %oop %r1
 }
-@m_cstr2096 = private unnamed_addr constant [15 x i8] c"number->string\00"
-@m_ostr2097 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr2096 to ptr) }}
-@"m_number->string" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_number->string.code" to %oop), %"<string-h>"* @m_ostr2097 }}
-@m_cstr2098 = private unnamed_addr constant [4 x i8] c"num\00"
-@m_ostr2099 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 7, ptr bitcast ([4 x i8]* @m_cstr2098 to ptr) }}
-@m_cstr2100 = private unnamed_addr constant [6 x i8] c"radix\00"
-@m_ostr2101 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr2100 to ptr) }}
+@m_cstr2108 = private unnamed_addr constant [15 x i8] c"number->string\00"
+@m_ostr2109 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr2108 to ptr) }}
+@"m_number->string" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_number->string.code" to %oop), %"<string-h>"* @m_ostr2109 }}
+@m_cstr2110 = private unnamed_addr constant [4 x i8] c"num\00"
+@m_ostr2111 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 7, ptr bitcast ([4 x i8]* @m_cstr2110 to ptr) }}
+@m_cstr2112 = private unnamed_addr constant [6 x i8] c"radix\00"
+@m_ostr2113 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr2112 to ptr) }}
 define %oop @"m_number->string/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -46032,11 +46077,11 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2109, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
-	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2099, i32 1
+	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2111, i32 1
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
@@ -46057,7 +46102,7 @@ L4:
 	store %oop %r42, %oop* %t0
 	br label %L3
 L2:
-	%r45 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
+	%r45 = getelementptr %"<header>", %"<header>"* @m_ostr2109, i32 1
 	%r46 = call %oop @"m_%not-enough-arguments.code"(%oop %r45, %oop %-args-)
 	br label %L3
 L3:
@@ -46077,11 +46122,11 @@ L6:
 	br i1 %r61, label %L9, label %L10
 L10:
 	%r62 = call %oop @m_error-prologue.code()
-	%r64 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
+	%r64 = getelementptr %"<header>", %"<header>"* @m_ostr2109, i32 1
 	%r65 = call %oop @"m_%error.code"(%oop %r64)
 	%r67 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r68 = call %oop @"m_%error.code"(%oop %r67)
-	%r70 = getelementptr %"<header>", %"<header>"* @m_ostr2101, i32 1
+	%r70 = getelementptr %"<header>", %"<header>"* @m_ostr2113, i32 1
 	%r71 = call %oop @"m_%error.code"(%oop %r70)
 	%r73 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r74 = call %oop @"m_%error.code"(%oop %r73)
@@ -46111,7 +46156,7 @@ L8:
 	%r95 = icmp ne %oop %r94, null
 	br i1 %r95, label %L11, label %L12
 L11:
-	%r96 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
+	%r96 = getelementptr %"<header>", %"<header>"* @m_ostr2109, i32 1
 	%r97 = call %oop @"m_%too-many-arguments.code"(%oop %r96, %oop %-args-)
 	br label %L13
 L12:
@@ -46124,17 +46169,17 @@ L13:
 	%r103 = tail call %oop @"m_number->string.code"(%oop %r101, %oop %r102)
 	ret %oop %r103
 }
-@m_cstr2102 = private unnamed_addr constant [30 x i8] c"number->string/evaluator-stub\00"
-@m_ostr2103 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 59, ptr bitcast ([30 x i8]* @m_cstr2102 to ptr) }}
-@"m_number->string/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_number->string/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2103 }}
+@m_cstr2114 = private unnamed_addr constant [30 x i8] c"number->string/evaluator-stub\00"
+@m_ostr2115 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 59, ptr bitcast ([30 x i8]* @m_cstr2114 to ptr) }}
+@"m_number->string/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_number->string/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2115 }}
 define %oop @"m_integer->string.code"(%oop %num, %oop %radix) {
 entry:
 	%r1 = tail call %oop @"m_long->string*.code"(%oop %num, %oop %radix)
 	ret %oop %r1
 }
-@m_cstr2104 = private unnamed_addr constant [16 x i8] c"integer->string\00"
-@m_ostr2105 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 31, ptr bitcast ([16 x i8]* @m_cstr2104 to ptr) }}
-@"m_integer->string" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_integer->string.code" to %oop), %"<string-h>"* @m_ostr2105 }}
+@m_cstr2116 = private unnamed_addr constant [16 x i8] c"integer->string\00"
+@m_ostr2117 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 31, ptr bitcast ([16 x i8]* @m_cstr2116 to ptr) }}
+@"m_integer->string" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_integer->string.code" to %oop), %"<string-h>"* @m_ostr2117 }}
 define %oop @"m_integer->string/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -46159,11 +46204,11 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2105, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2117, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
-	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2099, i32 1
+	%r23 = getelementptr %"<header>", %"<header>"* @m_ostr2111, i32 1
 	%r24 = call %oop @"m_%error.code"(%oop %r23)
 	%r26 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r27 = call %oop @"m_%error.code"(%oop %r26)
@@ -46184,7 +46229,7 @@ L4:
 	store %oop %r42, %oop* %t0
 	br label %L3
 L2:
-	%r45 = getelementptr %"<header>", %"<header>"* @m_ostr2105, i32 1
+	%r45 = getelementptr %"<header>", %"<header>"* @m_ostr2117, i32 1
 	%r46 = call %oop @"m_%not-enough-arguments.code"(%oop %r45, %oop %-args-)
 	br label %L3
 L3:
@@ -46204,11 +46249,11 @@ L6:
 	br i1 %r61, label %L9, label %L10
 L10:
 	%r62 = call %oop @m_error-prologue.code()
-	%r64 = getelementptr %"<header>", %"<header>"* @m_ostr2105, i32 1
+	%r64 = getelementptr %"<header>", %"<header>"* @m_ostr2117, i32 1
 	%r65 = call %oop @"m_%error.code"(%oop %r64)
 	%r67 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r68 = call %oop @"m_%error.code"(%oop %r67)
-	%r70 = getelementptr %"<header>", %"<header>"* @m_ostr2101, i32 1
+	%r70 = getelementptr %"<header>", %"<header>"* @m_ostr2113, i32 1
 	%r71 = call %oop @"m_%error.code"(%oop %r70)
 	%r73 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r74 = call %oop @"m_%error.code"(%oop %r73)
@@ -46238,7 +46283,7 @@ L8:
 	%r95 = icmp ne %oop %r94, null
 	br i1 %r95, label %L11, label %L12
 L11:
-	%r96 = getelementptr %"<header>", %"<header>"* @m_ostr2105, i32 1
+	%r96 = getelementptr %"<header>", %"<header>"* @m_ostr2117, i32 1
 	%r97 = call %oop @"m_%too-many-arguments.code"(%oop %r96, %oop %-args-)
 	br label %L13
 L12:
@@ -46251,11 +46296,11 @@ L13:
 	%r103 = tail call %oop @"m_integer->string.code"(%oop %r101, %oop %r102)
 	ret %oop %r103
 }
-@m_cstr2106 = private unnamed_addr constant [31 x i8] c"integer->string/evaluator-stub\00"
-@m_ostr2107 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 61, ptr bitcast ([31 x i8]* @m_cstr2106 to ptr) }}
-@"m_integer->string/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_integer->string/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2107 }}
-@m_cstr2108 = private unnamed_addr constant [28 x i8] c"string->number: failed for \00"
-@m_ostr2109 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr2108 to ptr) }}
+@m_cstr2118 = private unnamed_addr constant [31 x i8] c"integer->string/evaluator-stub\00"
+@m_ostr2119 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 61, ptr bitcast ([31 x i8]* @m_cstr2118 to ptr) }}
+@"m_integer->string/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_integer->string/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2119 }}
+@m_cstr2120 = private unnamed_addr constant [28 x i8] c"string->number: failed for \00"
+@m_ostr2121 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 55, ptr bitcast ([28 x i8]* @m_cstr2120 to ptr) }}
 define %oop @"m_string->number.code"(%oop %str, %oop %radix) {
 entry:
 	%r1 = call %oop @"m_string->long*.code"(%oop %str, %oop %radix)
@@ -46266,7 +46311,7 @@ entry:
 	br i1 %r5, label %L1, label %L2
 L1:
 	%r9 = call %oop @m_error-prologue.code()
-	%r11 = getelementptr %"<header>", %"<header>"* @m_ostr2109, i32 1
+	%r11 = getelementptr %"<header>", %"<header>"* @m_ostr2121, i32 1
 	%r12 = call %oop @"m_%error.code"(%oop %r11)
 	%r14 = call %oop @"m_%error.code"(%oop %str)
 	%r16 = call %oop @m_error-epilogue.code()
@@ -46282,9 +46327,9 @@ L3:
 	%r25 = inttoptr %word %r26 to %oop
 	ret %oop %r25
 }
-@m_cstr2110 = private unnamed_addr constant [15 x i8] c"string->number\00"
-@m_ostr2111 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr2110 to ptr) }}
-@"m_string->number" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string->number.code" to %oop), %"<string-h>"* @m_ostr2111 }}
+@m_cstr2122 = private unnamed_addr constant [15 x i8] c"string->number\00"
+@m_ostr2123 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr2122 to ptr) }}
+@"m_string->number" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string->number.code" to %oop), %"<string-h>"* @m_ostr2123 }}
 define %oop @"m_string->number/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -46309,7 +46354,7 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2111, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2123, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
@@ -46329,7 +46374,7 @@ L4:
 	store %oop %r37, %oop* %t0
 	br label %L3
 L2:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2111, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2123, i32 1
 	%r41 = call %oop @"m_%not-enough-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L3
 L3:
@@ -46349,11 +46394,11 @@ L6:
 	br i1 %r56, label %L9, label %L10
 L10:
 	%r57 = call %oop @m_error-prologue.code()
-	%r59 = getelementptr %"<header>", %"<header>"* @m_ostr2111, i32 1
+	%r59 = getelementptr %"<header>", %"<header>"* @m_ostr2123, i32 1
 	%r60 = call %oop @"m_%error.code"(%oop %r59)
 	%r62 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r63 = call %oop @"m_%error.code"(%oop %r62)
-	%r65 = getelementptr %"<header>", %"<header>"* @m_ostr2101, i32 1
+	%r65 = getelementptr %"<header>", %"<header>"* @m_ostr2113, i32 1
 	%r66 = call %oop @"m_%error.code"(%oop %r65)
 	%r68 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r69 = call %oop @"m_%error.code"(%oop %r68)
@@ -46383,7 +46428,7 @@ L8:
 	%r90 = icmp ne %oop %r89, null
 	br i1 %r90, label %L11, label %L12
 L11:
-	%r91 = getelementptr %"<header>", %"<header>"* @m_ostr2111, i32 1
+	%r91 = getelementptr %"<header>", %"<header>"* @m_ostr2123, i32 1
 	%r92 = call %oop @"m_%too-many-arguments.code"(%oop %r91, %oop %-args-)
 	br label %L13
 L12:
@@ -46396,11 +46441,11 @@ L13:
 	%r98 = tail call %oop @"m_string->number.code"(%oop %r96, %oop %r97)
 	ret %oop %r98
 }
-@m_cstr2112 = private unnamed_addr constant [30 x i8] c"string->number/evaluator-stub\00"
-@m_ostr2113 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 59, ptr bitcast ([30 x i8]* @m_cstr2112 to ptr) }}
-@"m_string->number/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string->number/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2113 }}
-@m_cstr2114 = private unnamed_addr constant [29 x i8] c"string->integer: failed for \00"
-@m_ostr2115 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2114 to ptr) }}
+@m_cstr2124 = private unnamed_addr constant [30 x i8] c"string->number/evaluator-stub\00"
+@m_ostr2125 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 59, ptr bitcast ([30 x i8]* @m_cstr2124 to ptr) }}
+@"m_string->number/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string->number/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2125 }}
+@m_cstr2126 = private unnamed_addr constant [29 x i8] c"string->integer: failed for \00"
+@m_ostr2127 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2126 to ptr) }}
 define %oop @"m_string->integer.code"(%oop %str, %oop %radix) {
 entry:
 	%r1 = call %oop @"m_string->long*.code"(%oop %str, %oop %radix)
@@ -46411,7 +46456,7 @@ entry:
 	br i1 %r5, label %L1, label %L2
 L1:
 	%r9 = call %oop @m_error-prologue.code()
-	%r11 = getelementptr %"<header>", %"<header>"* @m_ostr2115, i32 1
+	%r11 = getelementptr %"<header>", %"<header>"* @m_ostr2127, i32 1
 	%r12 = call %oop @"m_%error.code"(%oop %r11)
 	%r14 = call %oop @"m_%error.code"(%oop %str)
 	%r16 = call %oop @m_error-epilogue.code()
@@ -46427,9 +46472,9 @@ L3:
 	%r25 = inttoptr %word %r26 to %oop
 	ret %oop %r25
 }
-@m_cstr2116 = private unnamed_addr constant [16 x i8] c"string->integer\00"
-@m_ostr2117 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 31, ptr bitcast ([16 x i8]* @m_cstr2116 to ptr) }}
-@"m_string->integer" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string->integer.code" to %oop), %"<string-h>"* @m_ostr2117 }}
+@m_cstr2128 = private unnamed_addr constant [16 x i8] c"string->integer\00"
+@m_ostr2129 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 31, ptr bitcast ([16 x i8]* @m_cstr2128 to ptr) }}
+@"m_string->integer" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string->integer.code" to %oop), %"<string-h>"* @m_ostr2129 }}
 define %oop @"m_string->integer/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -46454,7 +46499,7 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2117, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2129, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
@@ -46474,7 +46519,7 @@ L4:
 	store %oop %r37, %oop* %t0
 	br label %L3
 L2:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2117, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2129, i32 1
 	%r41 = call %oop @"m_%not-enough-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L3
 L3:
@@ -46494,11 +46539,11 @@ L6:
 	br i1 %r56, label %L9, label %L10
 L10:
 	%r57 = call %oop @m_error-prologue.code()
-	%r59 = getelementptr %"<header>", %"<header>"* @m_ostr2117, i32 1
+	%r59 = getelementptr %"<header>", %"<header>"* @m_ostr2129, i32 1
 	%r60 = call %oop @"m_%error.code"(%oop %r59)
 	%r62 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r63 = call %oop @"m_%error.code"(%oop %r62)
-	%r65 = getelementptr %"<header>", %"<header>"* @m_ostr2101, i32 1
+	%r65 = getelementptr %"<header>", %"<header>"* @m_ostr2113, i32 1
 	%r66 = call %oop @"m_%error.code"(%oop %r65)
 	%r68 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r69 = call %oop @"m_%error.code"(%oop %r68)
@@ -46528,7 +46573,7 @@ L8:
 	%r90 = icmp ne %oop %r89, null
 	br i1 %r90, label %L11, label %L12
 L11:
-	%r91 = getelementptr %"<header>", %"<header>"* @m_ostr2117, i32 1
+	%r91 = getelementptr %"<header>", %"<header>"* @m_ostr2129, i32 1
 	%r92 = call %oop @"m_%too-many-arguments.code"(%oop %r91, %oop %-args-)
 	br label %L13
 L12:
@@ -46541,17 +46586,17 @@ L13:
 	%r98 = tail call %oop @"m_string->integer.code"(%oop %r96, %oop %r97)
 	ret %oop %r98
 }
-@m_cstr2118 = private unnamed_addr constant [31 x i8] c"string->integer/evaluator-stub\00"
-@m_ostr2119 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 61, ptr bitcast ([31 x i8]* @m_cstr2118 to ptr) }}
-@"m_string->integer/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string->integer/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2119 }}
+@m_cstr2130 = private unnamed_addr constant [31 x i8] c"string->integer/evaluator-stub\00"
+@m_ostr2131 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 61, ptr bitcast ([31 x i8]* @m_cstr2130 to ptr) }}
+@"m_string->integer/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_string->integer/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2131 }}
 define %oop @"m_lower/$put-all.code"(%oop %stream, %oop %thing) {
 entry:
 	%r1 = tail call %oop @m_$put-all.code(%oop %stream, %oop %thing)
 	ret %oop %r1
 }
-@m_cstr2120 = private unnamed_addr constant [15 x i8] c"lower/$put-all\00"
-@m_ostr2121 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr2120 to ptr) }}
-@"m_lower/$put-all" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_lower/$put-all.code" to %oop), %"<string-h>"* @m_ostr2121 }}
+@m_cstr2132 = private unnamed_addr constant [15 x i8] c"lower/$put-all\00"
+@m_ostr2133 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr2132 to ptr) }}
+@"m_lower/$put-all" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_lower/$put-all.code" to %oop), %"<string-h>"* @m_ostr2133 }}
 define %oop @"m_lower/$put-all/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -46576,7 +46621,7 @@ L1:
 	store %oop %r13, %oop* %t0
 	br label %L3
 L2:
-	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2121, i32 1
+	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2133, i32 1
 	%r17 = call %oop @"m_%not-enough-arguments.code"(%oop %r16, %oop %-args-)
 	br label %L3
 L3:
@@ -46596,7 +46641,7 @@ L4:
 	store %oop %r31, %oop* %t0
 	br label %L6
 L5:
-	%r34 = getelementptr %"<header>", %"<header>"* @m_ostr2121, i32 1
+	%r34 = getelementptr %"<header>", %"<header>"* @m_ostr2133, i32 1
 	%r35 = call %oop @"m_%not-enough-arguments.code"(%oop %r34, %oop %-args-)
 	br label %L6
 L6:
@@ -46605,7 +46650,7 @@ L6:
 	%r39 = icmp ne %oop %r38, null
 	br i1 %r39, label %L7, label %L8
 L7:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2121, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2133, i32 1
 	%r41 = call %oop @"m_%too-many-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L9
 L8:
@@ -46618,9 +46663,9 @@ L9:
 	%r47 = tail call %oop @"m_lower/$put-all.code"(%oop %r45, %oop %r46)
 	ret %oop %r47
 }
-@m_cstr2122 = private unnamed_addr constant [30 x i8] c"lower/$put-all/evaluator-stub\00"
-@m_ostr2123 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 59, ptr bitcast ([30 x i8]* @m_cstr2122 to ptr) }}
-@"m_lower/$put-all/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_lower/$put-all/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2123 }}
+@m_cstr2134 = private unnamed_addr constant [30 x i8] c"lower/$put-all/evaluator-stub\00"
+@m_ostr2135 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 59, ptr bitcast ([30 x i8]* @m_cstr2134 to ptr) }}
+@"m_lower/$put-all/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_lower/$put-all/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2135 }}
 define %oop @"m_pointer->target-function.code"(%oop %ptr) {
 entry:
 	%t0 = alloca %oop
@@ -46638,9 +46683,9 @@ entry:
 	%r16 = call %oop @"m_gc/pop-root.code"(%oop %r14)
 	ret %oop %r13
 }
-@m_cstr2124 = private unnamed_addr constant [25 x i8] c"pointer->target-function\00"
-@m_ostr2125 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr2124 to ptr) }}
-@"m_pointer->target-function" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @"m_pointer->target-function.code" to %oop), %"<string-h>"* @m_ostr2125 }}
+@m_cstr2136 = private unnamed_addr constant [25 x i8] c"pointer->target-function\00"
+@m_ostr2137 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr2136 to ptr) }}
+@"m_pointer->target-function" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @"m_pointer->target-function.code" to %oop), %"<string-h>"* @m_ostr2137 }}
 define %oop @"m_pointer->target-function/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -46663,7 +46708,7 @@ L1:
 	store %oop %r13, %oop* %t0
 	br label %L3
 L2:
-	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2125, i32 1
+	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
 	%r17 = call %oop @"m_%not-enough-arguments.code"(%oop %r16, %oop %-args-)
 	br label %L3
 L3:
@@ -46672,7 +46717,7 @@ L3:
 	%r21 = icmp ne %oop %r20, null
 	br i1 %r21, label %L4, label %L5
 L4:
-	%r22 = getelementptr %"<header>", %"<header>"* @m_ostr2125, i32 1
+	%r22 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
 	%r23 = call %oop @"m_%too-many-arguments.code"(%oop %r22, %oop %-args-)
 	br label %L6
 L5:
@@ -46684,13 +46729,13 @@ L6:
 	%r28 = tail call %oop @"m_pointer->target-function.code"(%oop %r27)
 	ret %oop %r28
 }
-@m_cstr2126 = private unnamed_addr constant [40 x i8] c"pointer->target-function/evaluator-stub\00"
-@m_ostr2127 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 79, ptr bitcast ([40 x i8]* @m_cstr2126 to ptr) }}
-@"m_pointer->target-function/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_pointer->target-function/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2127 }}
-@m_cstr2128 = private unnamed_addr constant [54 x i8] c"call-x86-64-machine-code: cannot call object of type \00"
-@m_ostr2129 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 107, ptr bitcast ([54 x i8]* @m_cstr2128 to ptr) }}
-@m_cstr2130 = private unnamed_addr constant [15 x i8] c", printing as \00"
-@m_ostr2131 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr2130 to ptr) }}
+@m_cstr2138 = private unnamed_addr constant [40 x i8] c"pointer->target-function/evaluator-stub\00"
+@m_ostr2139 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 79, ptr bitcast ([40 x i8]* @m_cstr2138 to ptr) }}
+@"m_pointer->target-function/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_pointer->target-function/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2139 }}
+@m_cstr2140 = private unnamed_addr constant [54 x i8] c"call-x86-64-machine-code: cannot call object of type \00"
+@m_ostr2141 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 107, ptr bitcast ([54 x i8]* @m_cstr2140 to ptr) }}
+@m_cstr2142 = private unnamed_addr constant [15 x i8] c", printing as \00"
+@m_ostr2143 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr2142 to ptr) }}
 define %oop @m_call-x86-64-machine-code.code(%oop %fn) {
 entry:
 	%r2 = call %oop @m_type-of.code(%oop %fn)
@@ -46700,11 +46745,11 @@ entry:
 	br i1 %r6, label %L1, label %L2
 L2:
 	%r10 = call %oop @m_error-prologue.code()
-	%r12 = getelementptr %"<header>", %"<header>"* @m_ostr2129, i32 1
+	%r12 = getelementptr %"<header>", %"<header>"* @m_ostr2141, i32 1
 	%r13 = call %oop @"m_%error.code"(%oop %r12)
 	%r15 = call %oop @m_type-of.code(%oop %fn)
 	%r17 = call %oop @"m_%error.code"(%oop %r15)
-	%r19 = getelementptr %"<header>", %"<header>"* @m_ostr2131, i32 1
+	%r19 = getelementptr %"<header>", %"<header>"* @m_ostr2143, i32 1
 	%r20 = call %oop @"m_%error.code"(%oop %r19)
 	%r22 = call %oop @"m_%error.code"(%oop %fn)
 	%r24 = call %oop @m_error-epilogue.code()
@@ -46721,9 +46766,9 @@ L1:
 	%r38 = inttoptr %word %r39 to %oop
 	ret %oop %r38
 }
-@m_cstr2132 = private unnamed_addr constant [25 x i8] c"call-x86-64-machine-code\00"
-@m_ostr2133 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr2132 to ptr) }}
-@m_call-x86-64-machine-code = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_call-x86-64-machine-code.code to %oop), %"<string-h>"* @m_ostr2133 }}
+@m_cstr2144 = private unnamed_addr constant [25 x i8] c"call-x86-64-machine-code\00"
+@m_ostr2145 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr2144 to ptr) }}
+@m_call-x86-64-machine-code = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_call-x86-64-machine-code.code to %oop), %"<string-h>"* @m_ostr2145 }}
 define %oop @"m_call-x86-64-machine-code/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -46746,7 +46791,7 @@ L1:
 	store %oop %r13, %oop* %t0
 	br label %L3
 L2:
-	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2133, i32 1
+	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2145, i32 1
 	%r17 = call %oop @"m_%not-enough-arguments.code"(%oop %r16, %oop %-args-)
 	br label %L3
 L3:
@@ -46755,7 +46800,7 @@ L3:
 	%r21 = icmp ne %oop %r20, null
 	br i1 %r21, label %L4, label %L5
 L4:
-	%r22 = getelementptr %"<header>", %"<header>"* @m_ostr2133, i32 1
+	%r22 = getelementptr %"<header>", %"<header>"* @m_ostr2145, i32 1
 	%r23 = call %oop @"m_%too-many-arguments.code"(%oop %r22, %oop %-args-)
 	br label %L6
 L5:
@@ -46767,9 +46812,9 @@ L6:
 	%r28 = tail call %oop @m_call-x86-64-machine-code.code(%oop %r27)
 	ret %oop %r28
 }
-@m_cstr2134 = private unnamed_addr constant [40 x i8] c"call-x86-64-machine-code/evaluator-stub\00"
-@m_ostr2135 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 79, ptr bitcast ([40 x i8]* @m_cstr2134 to ptr) }}
-@"m_call-x86-64-machine-code/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_call-x86-64-machine-code/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2135 }}
+@m_cstr2146 = private unnamed_addr constant [40 x i8] c"call-x86-64-machine-code/evaluator-stub\00"
+@m_ostr2147 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 79, ptr bitcast ([40 x i8]* @m_cstr2146 to ptr) }}
+@"m_call-x86-64-machine-code/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_call-x86-64-machine-code/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2147 }}
 define %oop @m_spawn-program.code(%oop %path, %oop %argv, %oop %envp, %oop %stdout-fd, %oop %stderr-fd) {
 entry:
 	%r1 = inttoptr %word 0 to %oop
@@ -46799,13 +46844,13 @@ entry:
 	%r37 = inttoptr %word %r38 to %oop
 	ret %oop %r37
 }
-@m_cstr2136 = private unnamed_addr constant [14 x i8] c"spawn-program\00"
-@m_ostr2137 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 27, ptr bitcast ([14 x i8]* @m_cstr2136 to ptr) }}
-@m_spawn-program = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop, %oop, %oop, %oop)* @m_spawn-program.code to %oop), %"<string-h>"* @m_ostr2137 }}
-@m_cstr2138 = private unnamed_addr constant [10 x i8] c"stdout-fd\00"
-@m_ostr2139 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2138 to ptr) }}
-@m_cstr2140 = private unnamed_addr constant [10 x i8] c"stderr-fd\00"
-@m_ostr2141 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2140 to ptr) }}
+@m_cstr2148 = private unnamed_addr constant [14 x i8] c"spawn-program\00"
+@m_ostr2149 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 27, ptr bitcast ([14 x i8]* @m_cstr2148 to ptr) }}
+@m_spawn-program = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop, %oop, %oop, %oop)* @m_spawn-program.code to %oop), %"<string-h>"* @m_ostr2149 }}
+@m_cstr2150 = private unnamed_addr constant [10 x i8] c"stdout-fd\00"
+@m_ostr2151 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2150 to ptr) }}
+@m_cstr2152 = private unnamed_addr constant [10 x i8] c"stderr-fd\00"
+@m_ostr2153 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2152 to ptr) }}
 define %oop @"m_spawn-program/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t5 = alloca %oop
@@ -46836,7 +46881,7 @@ L1:
 	br i1 %r14, label %L4, label %L5
 L5:
 	%r15 = call %oop @m_error-prologue.code()
-	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
+	%r17 = getelementptr %"<header>", %"<header>"* @m_ostr2149, i32 1
 	%r18 = call %oop @"m_%error.code"(%oop %r17)
 	%r20 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r21 = call %oop @"m_%error.code"(%oop %r20)
@@ -46856,7 +46901,7 @@ L4:
 	store %oop %r37, %oop* %t0
 	br label %L3
 L2:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2149, i32 1
 	%r41 = call %oop @"m_%not-enough-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L3
 L3:
@@ -46876,7 +46921,7 @@ L6:
 	store %oop %r55, %oop* %t0
 	br label %L8
 L7:
-	%r58 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
+	%r58 = getelementptr %"<header>", %"<header>"* @m_ostr2149, i32 1
 	%r59 = call %oop @"m_%not-enough-arguments.code"(%oop %r58, %oop %-args-)
 	br label %L8
 L8:
@@ -46896,7 +46941,7 @@ L9:
 	store %oop %r73, %oop* %t0
 	br label %L11
 L10:
-	%r76 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
+	%r76 = getelementptr %"<header>", %"<header>"* @m_ostr2149, i32 1
 	%r77 = call %oop @"m_%not-enough-arguments.code"(%oop %r76, %oop %-args-)
 	br label %L11
 L11:
@@ -46916,11 +46961,11 @@ L12:
 	br i1 %r92, label %L15, label %L16
 L16:
 	%r93 = call %oop @m_error-prologue.code()
-	%r95 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
+	%r95 = getelementptr %"<header>", %"<header>"* @m_ostr2149, i32 1
 	%r96 = call %oop @"m_%error.code"(%oop %r95)
 	%r98 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r99 = call %oop @"m_%error.code"(%oop %r98)
-	%r101 = getelementptr %"<header>", %"<header>"* @m_ostr2139, i32 1
+	%r101 = getelementptr %"<header>", %"<header>"* @m_ostr2151, i32 1
 	%r102 = call %oop @"m_%error.code"(%oop %r101)
 	%r104 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r105 = call %oop @"m_%error.code"(%oop %r104)
@@ -46961,11 +47006,11 @@ L17:
 	br i1 %r137, label %L20, label %L21
 L21:
 	%r138 = call %oop @m_error-prologue.code()
-	%r140 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
+	%r140 = getelementptr %"<header>", %"<header>"* @m_ostr2149, i32 1
 	%r141 = call %oop @"m_%error.code"(%oop %r140)
 	%r143 = getelementptr %"<header>", %"<header>"* @m_ostr206, i32 1
 	%r144 = call %oop @"m_%error.code"(%oop %r143)
-	%r146 = getelementptr %"<header>", %"<header>"* @m_ostr2141, i32 1
+	%r146 = getelementptr %"<header>", %"<header>"* @m_ostr2153, i32 1
 	%r147 = call %oop @"m_%error.code"(%oop %r146)
 	%r149 = getelementptr %"<header>", %"<header>"* @m_ostr210, i32 1
 	%r150 = call %oop @"m_%error.code"(%oop %r149)
@@ -46995,7 +47040,7 @@ L19:
 	%r171 = icmp ne %oop %r170, null
 	br i1 %r171, label %L22, label %L23
 L22:
-	%r172 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
+	%r172 = getelementptr %"<header>", %"<header>"* @m_ostr2149, i32 1
 	%r173 = call %oop @"m_%too-many-arguments.code"(%oop %r172, %oop %-args-)
 	br label %L24
 L23:
@@ -47011,11 +47056,11 @@ L24:
 	%r182 = tail call %oop @m_spawn-program.code(%oop %r177, %oop %r178, %oop %r179, %oop %r180, %oop %r181)
 	ret %oop %r182
 }
-@m_cstr2142 = private unnamed_addr constant [29 x i8] c"spawn-program/evaluator-stub\00"
-@m_ostr2143 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2142 to ptr) }}
-@"m_spawn-program/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_spawn-program/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2143 }}
-@m_cstr2144 = private unnamed_addr constant [35 x i8] c"spawn-program returned exit code: \00"
-@m_ostr2145 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 69, ptr bitcast ([35 x i8]* @m_cstr2144 to ptr) }}
+@m_cstr2154 = private unnamed_addr constant [29 x i8] c"spawn-program/evaluator-stub\00"
+@m_ostr2155 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 57, ptr bitcast ([29 x i8]* @m_cstr2154 to ptr) }}
+@"m_spawn-program/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_spawn-program/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2155 }}
+@m_cstr2156 = private unnamed_addr constant [35 x i8] c"spawn-program returned exit code: \00"
+@m_ostr2157 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 69, ptr bitcast ([35 x i8]* @m_cstr2156 to ptr) }}
 define %oop @m_waitpid-or-die.code(%oop %child-pid) {
 entry:
 	%r1 = inttoptr %word 0 to %oop
@@ -47028,7 +47073,7 @@ L1:
 	br label %L3
 L2:
 	%r10 = call %oop @m_error-prologue.code()
-	%r12 = getelementptr %"<header>", %"<header>"* @m_ostr2145, i32 1
+	%r12 = getelementptr %"<header>", %"<header>"* @m_ostr2157, i32 1
 	%r13 = call %oop @"m_%error.code"(%oop %r12)
 	%r19 = ptrtoint %oop %r2 to %word
 	%r17 = shl %word %r19, 1
@@ -47045,9 +47090,9 @@ L3:
 	%r34 = inttoptr %word %r35 to %oop
 	ret %oop %r34
 }
-@m_cstr2146 = private unnamed_addr constant [15 x i8] c"waitpid-or-die\00"
-@m_ostr2147 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr2146 to ptr) }}
-@m_waitpid-or-die = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_waitpid-or-die.code to %oop), %"<string-h>"* @m_ostr2147 }}
+@m_cstr2158 = private unnamed_addr constant [15 x i8] c"waitpid-or-die\00"
+@m_ostr2159 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 29, ptr bitcast ([15 x i8]* @m_cstr2158 to ptr) }}
+@m_waitpid-or-die = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_waitpid-or-die.code to %oop), %"<string-h>"* @m_ostr2159 }}
 define %oop @"m_run-program/stdout/slurp.code"(%oop %path, %oop %argv, %oop %envp) {
 entry:
 	%t2 = alloca %oop
@@ -47103,9 +47148,9 @@ L3:
 	%r50 = call %oop @m_waitpid-or-die.code(%oop %r25)
 	ret %oop %r33
 }
-@m_cstr2148 = private unnamed_addr constant [25 x i8] c"run-program/stdout/slurp\00"
-@m_ostr2149 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr2148 to ptr) }}
-@"m_run-program/stdout/slurp" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop, %oop)* @"m_run-program/stdout/slurp.code" to %oop), %"<string-h>"* @m_ostr2149 }}
+@m_cstr2160 = private unnamed_addr constant [25 x i8] c"run-program/stdout/slurp\00"
+@m_ostr2161 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr2160 to ptr) }}
+@"m_run-program/stdout/slurp" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop, %oop)* @"m_run-program/stdout/slurp.code" to %oop), %"<string-h>"* @m_ostr2161 }}
 define %oop @"m_run-program/stdout/file.code"(%oop %path, %oop %argv, %oop %envp, %oop %stdout-path) {
 entry:
 	%r1 = inttoptr %word 577 to %oop
@@ -47120,13 +47165,13 @@ entry:
 	%r15 = tail call %oop @m_waitpid-or-die.code(%oop %r9)
 	ret %oop %r15
 }
-@m_cstr2150 = private unnamed_addr constant [24 x i8] c"run-program/stdout/file\00"
-@m_ostr2151 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 47, ptr bitcast ([24 x i8]* @m_cstr2150 to ptr) }}
-@"m_run-program/stdout/file" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop, %oop, %oop)* @"m_run-program/stdout/file.code" to %oop), %"<string-h>"* @m_ostr2151 }}
-@m_cstr2152 = private unnamed_addr constant [39 x i8] c"run-program/capture: path is mandatory\00"
-@m_ostr2153 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 77, ptr bitcast ([39 x i8]* @m_cstr2152 to ptr) }}
-@m_cstr2154 = private unnamed_addr constant [39 x i8] c"run-program: unexpected stdout value: \00"
-@m_ostr2155 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 77, ptr bitcast ([39 x i8]* @m_cstr2154 to ptr) }}
+@m_cstr2162 = private unnamed_addr constant [24 x i8] c"run-program/stdout/file\00"
+@m_ostr2163 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 47, ptr bitcast ([24 x i8]* @m_cstr2162 to ptr) }}
+@"m_run-program/stdout/file" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop, %oop, %oop)* @"m_run-program/stdout/file.code" to %oop), %"<string-h>"* @m_ostr2163 }}
+@m_cstr2164 = private unnamed_addr constant [39 x i8] c"run-program/capture: path is mandatory\00"
+@m_ostr2165 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 77, ptr bitcast ([39 x i8]* @m_cstr2164 to ptr) }}
+@m_cstr2166 = private unnamed_addr constant [39 x i8] c"run-program: unexpected stdout value: \00"
+@m_ostr2167 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 77, ptr bitcast ([39 x i8]* @m_cstr2166 to ptr) }}
 define %oop @"m_run-program/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t0 = alloca %oop
@@ -47140,7 +47185,7 @@ entry:
 	br i1 %r6, label %L1, label %L2
 L2:
 	%r7 = call %oop @m_error-prologue.code()
-	%r9 = getelementptr %"<header>", %"<header>"* @m_ostr2153, i32 1
+	%r9 = getelementptr %"<header>", %"<header>"* @m_ostr2165, i32 1
 	%r10 = call %oop @"m_%error.code"(%oop %r9)
 	%r12 = call %oop @m_error-epilogue.code()
 	br label %L1
@@ -47209,7 +47254,7 @@ L11:
 	br label %L13
 L12:
 	%r79 = call %oop @m_error-prologue.code()
-	%r81 = getelementptr %"<header>", %"<header>"* @m_ostr2155, i32 1
+	%r81 = getelementptr %"<header>", %"<header>"* @m_ostr2167, i32 1
 	%r82 = call %oop @"m_%error.code"(%oop %r81)
 	%r84 = call %oop @"m_%error.code"(%oop %r31)
 	%r86 = call %oop @m_error-epilogue.code()
@@ -47224,9 +47269,9 @@ L5:
 	%r90 = phi %oop [ %r47, %L3 ], [ %r89, %L8 ]
 	ret %oop %r90
 }
-@m_cstr2156 = private unnamed_addr constant [27 x i8] c"run-program/evaluator-stub\00"
-@m_ostr2157 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2156 to ptr) }}
-@"m_run-program/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_run-program/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2157 }}
+@m_cstr2168 = private unnamed_addr constant [27 x i8] c"run-program/evaluator-stub\00"
+@m_ostr2169 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2168 to ptr) }}
+@"m_run-program/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_run-program/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2169 }}
 define %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %name, %oop %imp, %oop %"fixed?") {
 entry:
 	%t0 = alloca %oop
@@ -47262,17 +47307,17 @@ L3:
 	%r33 = call %oop @"m_gc/pop-root.code"(%oop %r31)
 	ret %oop %r25
 }
-@m_cstr2158 = private unnamed_addr constant [25 x i8] c"%instantiate-vm-function\00"
-@m_ostr2159 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr2158 to ptr) }}
-@"m_%instantiate-vm-function" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop, %oop, %oop)* @"m_%instantiate-vm-function.code" to %oop), %"<string-h>"* @m_ostr2159 }}
-@m_cstr2160 = private unnamed_addr constant [12 x i8] c"error-level\00"
-@m_ostr2161 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2160 to ptr) }}
+@m_cstr2170 = private unnamed_addr constant [25 x i8] c"%instantiate-vm-function\00"
+@m_ostr2171 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 49, ptr bitcast ([25 x i8]* @m_cstr2170 to ptr) }}
+@"m_%instantiate-vm-function" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop, %oop, %oop)* @"m_%instantiate-vm-function.code" to %oop), %"<string-h>"* @m_ostr2171 }}
+@m_cstr2172 = private unnamed_addr constant [12 x i8] c"error-level\00"
+@m_ostr2173 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2172 to ptr) }}
 define %oop @"m_error-level/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%r1 = icmp ne %oop %-args-, null
 	br i1 %r1, label %L1, label %L2
 L1:
-	%r2 = getelementptr %"<header>", %"<header>"* @m_ostr2161, i32 1
+	%r2 = getelementptr %"<header>", %"<header>"* @m_ostr2173, i32 1
 	%r3 = call %oop @"m_%too-many-arguments.code"(%oop %r2, %oop %-args-)
 	br label %L3
 L2:
@@ -47287,17 +47332,17 @@ L3:
 	%r13 = inttoptr %word %r14 to %oop
 	ret %oop %r13
 }
-@m_cstr2162 = private unnamed_addr constant [27 x i8] c"error-level/evaluator-stub\00"
-@m_ostr2163 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2162 to ptr) }}
-@"m_error-level/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_error-level/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2163 }}
-@m_cstr2164 = private unnamed_addr constant [12 x i8] c"error-reset\00"
-@m_ostr2165 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2164 to ptr) }}
+@m_cstr2174 = private unnamed_addr constant [27 x i8] c"error-level/evaluator-stub\00"
+@m_ostr2175 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2174 to ptr) }}
+@"m_error-level/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_error-level/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2175 }}
+@m_cstr2176 = private unnamed_addr constant [12 x i8] c"error-reset\00"
+@m_ostr2177 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2176 to ptr) }}
 define %oop @"m_error-reset/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%r1 = icmp ne %oop %-args-, null
 	br i1 %r1, label %L1, label %L2
 L1:
-	%r2 = getelementptr %"<header>", %"<header>"* @m_ostr2165, i32 1
+	%r2 = getelementptr %"<header>", %"<header>"* @m_ostr2177, i32 1
 	%r3 = call %oop @"m_%too-many-arguments.code"(%oop %r2, %oop %-args-)
 	br label %L3
 L2:
@@ -47309,9 +47354,9 @@ L3:
 	store %oop %r7, %oop* @"m_*error-level*"
 	ret %oop %r7
 }
-@m_cstr2166 = private unnamed_addr constant [27 x i8] c"error-reset/evaluator-stub\00"
-@m_ostr2167 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2166 to ptr) }}
-@"m_error-reset/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_error-reset/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2167 }}
+@m_cstr2178 = private unnamed_addr constant [27 x i8] c"error-reset/evaluator-stub\00"
+@m_ostr2179 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2178 to ptr) }}
+@"m_error-reset/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_error-reset/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2179 }}
 define %oop @"m_error-throw/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%r1 = inttoptr %word 1 to %oop
@@ -47319,22 +47364,22 @@ entry:
 	%r2 = inttoptr %word 0 to %oop
 	ret %oop %r2
 }
-@m_cstr2168 = private unnamed_addr constant [27 x i8] c"error-throw/evaluator-stub\00"
-@m_ostr2169 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2168 to ptr) }}
-@"m_error-throw/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_error-throw/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2169 }}
-@m_cstr2170 = private unnamed_addr constant [11 x i8] c"error-hook\00"
-@m_ostr2171 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 21, ptr bitcast ([11 x i8]* @m_cstr2170 to ptr) }}
+@m_cstr2180 = private unnamed_addr constant [27 x i8] c"error-throw/evaluator-stub\00"
+@m_ostr2181 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 53, ptr bitcast ([27 x i8]* @m_cstr2180 to ptr) }}
+@"m_error-throw/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_error-throw/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2181 }}
+@m_cstr2182 = private unnamed_addr constant [11 x i8] c"error-hook\00"
+@m_ostr2183 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 21, ptr bitcast ([11 x i8]* @m_cstr2182 to ptr) }}
 define %oop @"m_%user-error-hook-var.code"() {
 entry:
-	%r1 = getelementptr %"<header>", %"<header>"* @m_ostr2171, i32 1
+	%r1 = getelementptr %"<header>", %"<header>"* @m_ostr2183, i32 1
 	%r2 = call %oop @"m_string->symbol.code"(%oop %r1)
 	%r4 = load %oop, %oop* @"m_*globals*"
 	%r5 = tail call %oop @"m_defined?.code"(%oop %r2, %oop %r4)
 	ret %oop %r5
 }
-@m_cstr2172 = private unnamed_addr constant [21 x i8] c"%user-error-hook-var\00"
-@m_ostr2173 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 41, ptr bitcast ([21 x i8]* @m_cstr2172 to ptr) }}
-@"m_%user-error-hook-var" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop ()* @"m_%user-error-hook-var.code" to %oop), %"<string-h>"* @m_ostr2173 }}
+@m_cstr2184 = private unnamed_addr constant [21 x i8] c"%user-error-hook-var\00"
+@m_ostr2185 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 41, ptr bitcast ([21 x i8]* @m_cstr2184 to ptr) }}
+@"m_%user-error-hook-var" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop ()* @"m_%user-error-hook-var.code" to %oop), %"<string-h>"* @m_ostr2185 }}
 define %oop @"m_%hook-get.code"() {
 entry:
 	%r1 = call %oop @"m_%user-error-hook-var.code"()
@@ -47351,9 +47396,9 @@ L3:
 	%r9 = phi %oop [ %r5, %L1 ], [ %r8, %L2 ]
 	ret %oop %r9
 }
-@m_cstr2174 = private unnamed_addr constant [10 x i8] c"%hook-get\00"
-@m_ostr2175 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2174 to ptr) }}
-@"m_%hook-get" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop ()* @"m_%hook-get.code" to %oop), %"<string-h>"* @m_ostr2175 }}
+@m_cstr2186 = private unnamed_addr constant [10 x i8] c"%hook-get\00"
+@m_ostr2187 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2186 to ptr) }}
+@"m_%hook-get" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop ()* @"m_%hook-get.code" to %oop), %"<string-h>"* @m_ostr2187 }}
 define %oop @"m_%hook-set.code"(%oop %v) {
 entry:
 	%r1 = call %oop @"m_%user-error-hook-var.code"()
@@ -47370,14 +47415,14 @@ L3:
 	%r8 = phi %oop [ %v, %L1 ], [ %r7, %L2 ]
 	ret %oop %r8
 }
-@m_cstr2176 = private unnamed_addr constant [10 x i8] c"%hook-set\00"
-@m_ostr2177 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2176 to ptr) }}
-@"m_%hook-set" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @"m_%hook-set.code" to %oop), %"<string-h>"* @m_ostr2177 }}
-@m_cstr2178 = private unnamed_addr constant [12 x i8] c"error-throw\00"
-@m_ostr2179 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2178 to ptr) }}
+@m_cstr2188 = private unnamed_addr constant [10 x i8] c"%hook-set\00"
+@m_ostr2189 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2188 to ptr) }}
+@"m_%hook-set" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @"m_%hook-set.code" to %oop), %"<string-h>"* @m_ostr2189 }}
+@m_cstr2190 = private unnamed_addr constant [12 x i8] c"error-throw\00"
+@m_ostr2191 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2190 to ptr) }}
 define %oop @"m_%throw-fn.code"() {
 entry:
-	%r1 = getelementptr %"<header>", %"<header>"* @m_ostr2179, i32 1
+	%r1 = getelementptr %"<header>", %"<header>"* @m_ostr2191, i32 1
 	%r2 = call %oop @"m_string->symbol.code"(%oop %r1)
 	%r4 = load %oop, %oop* @"m_*maru*"
 	%r5 = call %oop @"m_defined?.code"(%oop %r2, %oop %r4)
@@ -47394,11 +47439,11 @@ L3:
 	%r13 = phi %oop [ %r9, %L1 ], [ %r12, %L2 ]
 	ret %oop %r13
 }
-@m_cstr2180 = private unnamed_addr constant [10 x i8] c"%throw-fn\00"
-@m_ostr2181 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2180 to ptr) }}
-@"m_%throw-fn" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop ()* @"m_%throw-fn.code" to %oop), %"<string-h>"* @m_ostr2181 }}
-@m_cstr2182 = private unnamed_addr constant [6 x i8] c"onerr\00"
-@m_ostr2183 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr2182 to ptr) }}
+@m_cstr2192 = private unnamed_addr constant [10 x i8] c"%throw-fn\00"
+@m_ostr2193 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2192 to ptr) }}
+@"m_%throw-fn" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop ()* @"m_%throw-fn.code" to %oop), %"<string-h>"* @m_ostr2193 }}
+@m_cstr2194 = private unnamed_addr constant [6 x i8] c"onerr\00"
+@m_ostr2195 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr2194 to ptr) }}
 define %oop @"m_onerr/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t2 = alloca %oop
@@ -47423,7 +47468,7 @@ L1:
 	store %oop %r13, %oop* %t0
 	br label %L3
 L2:
-	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2183, i32 1
+	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2195, i32 1
 	%r17 = call %oop @"m_%not-enough-arguments.code"(%oop %r16, %oop %-args-)
 	br label %L3
 L3:
@@ -47443,7 +47488,7 @@ L4:
 	store %oop %r31, %oop* %t0
 	br label %L6
 L5:
-	%r34 = getelementptr %"<header>", %"<header>"* @m_ostr2183, i32 1
+	%r34 = getelementptr %"<header>", %"<header>"* @m_ostr2195, i32 1
 	%r35 = call %oop @"m_%not-enough-arguments.code"(%oop %r34, %oop %-args-)
 	br label %L6
 L6:
@@ -47452,7 +47497,7 @@ L6:
 	%r39 = icmp ne %oop %r38, null
 	br i1 %r39, label %L7, label %L8
 L7:
-	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2183, i32 1
+	%r40 = getelementptr %"<header>", %"<header>"* @m_ostr2195, i32 1
 	%r41 = call %oop @"m_%too-many-arguments.code"(%oop %r40, %oop %-args-)
 	br label %L9
 L8:
@@ -47486,11 +47531,11 @@ L12:
 	%r64 = phi %oop [ %r62, %L10 ], [ %r55, %L11 ]
 	ret %oop %r64
 }
-@m_cstr2184 = private unnamed_addr constant [21 x i8] c"onerr/evaluator-stub\00"
-@m_ostr2185 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 41, ptr bitcast ([21 x i8]* @m_cstr2184 to ptr) }}
-@"m_onerr/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_onerr/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2185 }}
-@m_cstr2186 = private unnamed_addr constant [5 x i8] c"safe\00"
-@m_ostr2187 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr2186 to ptr) }}
+@m_cstr2196 = private unnamed_addr constant [21 x i8] c"onerr/evaluator-stub\00"
+@m_ostr2197 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 41, ptr bitcast ([21 x i8]* @m_cstr2196 to ptr) }}
+@"m_onerr/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_onerr/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2197 }}
+@m_cstr2198 = private unnamed_addr constant [5 x i8] c"safe\00"
+@m_ostr2199 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr2198 to ptr) }}
 define %oop @"m_safe/evaluator-stub.code"(%oop %-args-, %oop %-ctx-) {
 entry:
 	%t1 = alloca %oop
@@ -47513,7 +47558,7 @@ L1:
 	store %oop %r13, %oop* %t0
 	br label %L3
 L2:
-	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2187, i32 1
+	%r16 = getelementptr %"<header>", %"<header>"* @m_ostr2199, i32 1
 	%r17 = call %oop @"m_%not-enough-arguments.code"(%oop %r16, %oop %-args-)
 	br label %L3
 L3:
@@ -47522,7 +47567,7 @@ L3:
 	%r21 = icmp ne %oop %r20, null
 	br i1 %r21, label %L4, label %L5
 L4:
-	%r22 = getelementptr %"<header>", %"<header>"* @m_ostr2187, i32 1
+	%r22 = getelementptr %"<header>", %"<header>"* @m_ostr2199, i32 1
 	%r23 = call %oop @"m_%too-many-arguments.code"(%oop %r22, %oop %-args-)
 	br label %L6
 L5:
@@ -47555,50 +47600,50 @@ L9:
 	%r44 = phi %oop [ %r43, %L7 ], [ %r37, %L8 ]
 	ret %oop %r44
 }
-@m_cstr2188 = private unnamed_addr constant [20 x i8] c"safe/evaluator-stub\00"
-@m_ostr2189 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr2188 to ptr) }}
-@"m_safe/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_safe/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2189 }}
-@m_cstr2190 = private unnamed_addr constant [6 x i8] c"+end+\00"
-@m_ostr2191 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr2190 to ptr) }}
-@m_cstr2192 = private unnamed_addr constant [12 x i8] c"run-program\00"
-@m_ostr2193 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2192 to ptr) }}
-@m_cstr2194 = private unnamed_addr constant [5 x i8] c"warn\00"
-@m_ostr2195 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr2194 to ptr) }}
-@m_cstr2196 = private unnamed_addr constant [2 x i8] c"=\00"
-@m_ostr2197 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2196 to ptr) }}
-@m_cstr2198 = private unnamed_addr constant [2 x i8] c">\00"
-@m_ostr2199 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2198 to ptr) }}
-@m_cstr2200 = private unnamed_addr constant [3 x i8] c">=\00"
-@m_ostr2201 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr2200 to ptr) }}
-@m_cstr2202 = private unnamed_addr constant [3 x i8] c"<=\00"
-@m_ostr2203 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr2202 to ptr) }}
-@m_cstr2204 = private unnamed_addr constant [2 x i8] c"<\00"
-@m_ostr2205 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2204 to ptr) }}
-@m_cstr2206 = private unnamed_addr constant [12 x i8] c"bitwise-xor\00"
-@m_ostr2207 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2206 to ptr) }}
-@m_cstr2208 = private unnamed_addr constant [11 x i8] c"bitwise-or\00"
-@m_ostr2209 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 21, ptr bitcast ([11 x i8]* @m_cstr2208 to ptr) }}
-@m_cstr2210 = private unnamed_addr constant [12 x i8] c"bitwise-and\00"
-@m_ostr2211 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2210 to ptr) }}
-@m_cstr2212 = private unnamed_addr constant [2 x i8] c"*\00"
-@m_ostr2213 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2212 to ptr) }}
-@m_cstr2214 = private unnamed_addr constant [2 x i8] c"/\00"
-@m_ostr2215 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2214 to ptr) }}
-@m_cstr2216 = private unnamed_addr constant [2 x i8] c"+\00"
+@m_cstr2200 = private unnamed_addr constant [20 x i8] c"safe/evaluator-stub\00"
+@m_ostr2201 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr2200 to ptr) }}
+@"m_safe/evaluator-stub" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @"m_safe/evaluator-stub.code" to %oop), %"<string-h>"* @m_ostr2201 }}
+@m_cstr2202 = private unnamed_addr constant [6 x i8] c"+end+\00"
+@m_ostr2203 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr2202 to ptr) }}
+@m_cstr2204 = private unnamed_addr constant [12 x i8] c"run-program\00"
+@m_ostr2205 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2204 to ptr) }}
+@m_cstr2206 = private unnamed_addr constant [5 x i8] c"warn\00"
+@m_ostr2207 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr2206 to ptr) }}
+@m_cstr2208 = private unnamed_addr constant [2 x i8] c"=\00"
+@m_ostr2209 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2208 to ptr) }}
+@m_cstr2210 = private unnamed_addr constant [2 x i8] c">\00"
+@m_ostr2211 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2210 to ptr) }}
+@m_cstr2212 = private unnamed_addr constant [3 x i8] c">=\00"
+@m_ostr2213 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr2212 to ptr) }}
+@m_cstr2214 = private unnamed_addr constant [3 x i8] c"<=\00"
+@m_ostr2215 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr2214 to ptr) }}
+@m_cstr2216 = private unnamed_addr constant [2 x i8] c"<\00"
 @m_ostr2217 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2216 to ptr) }}
-@m_cstr2218 = private unnamed_addr constant [4 x i8] c"and\00"
-@m_ostr2219 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 7, ptr bitcast ([4 x i8]* @m_cstr2218 to ptr) }}
-@m_cstr2220 = private unnamed_addr constant [3 x i8] c"or\00"
-@m_ostr2221 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr2220 to ptr) }}
-@m_cstr2222 = private unnamed_addr constant [6 x i8] c"while\00"
-@m_ostr2223 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr2222 to ptr) }}
-@m_cstr2224 = private unnamed_addr constant [10 x i8] c"print-all\00"
-@m_ostr2225 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2224 to ptr) }}
-@m_cstr2226 = private unnamed_addr constant [9 x i8] c"dump-all\00"
-@m_ostr2227 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 17, ptr bitcast ([9 x i8]* @m_cstr2226 to ptr) }}
-@m_cstr2228 = private unnamed_addr constant [14 x i8] c"mb-index-free\00"
-@m_ostr2229 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 27, ptr bitcast ([14 x i8]* @m_cstr2228 to ptr) }}
-define %oop @m_fn2230(%oop %env, %oop %name) {
+@m_cstr2218 = private unnamed_addr constant [12 x i8] c"bitwise-xor\00"
+@m_ostr2219 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2218 to ptr) }}
+@m_cstr2220 = private unnamed_addr constant [11 x i8] c"bitwise-or\00"
+@m_ostr2221 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 21, ptr bitcast ([11 x i8]* @m_cstr2220 to ptr) }}
+@m_cstr2222 = private unnamed_addr constant [12 x i8] c"bitwise-and\00"
+@m_ostr2223 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 23, ptr bitcast ([12 x i8]* @m_cstr2222 to ptr) }}
+@m_cstr2224 = private unnamed_addr constant [2 x i8] c"*\00"
+@m_ostr2225 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2224 to ptr) }}
+@m_cstr2226 = private unnamed_addr constant [2 x i8] c"/\00"
+@m_ostr2227 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2226 to ptr) }}
+@m_cstr2228 = private unnamed_addr constant [2 x i8] c"+\00"
+@m_ostr2229 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 3, ptr bitcast ([2 x i8]* @m_cstr2228 to ptr) }}
+@m_cstr2230 = private unnamed_addr constant [4 x i8] c"and\00"
+@m_ostr2231 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 7, ptr bitcast ([4 x i8]* @m_cstr2230 to ptr) }}
+@m_cstr2232 = private unnamed_addr constant [3 x i8] c"or\00"
+@m_ostr2233 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 5, ptr bitcast ([3 x i8]* @m_cstr2232 to ptr) }}
+@m_cstr2234 = private unnamed_addr constant [6 x i8] c"while\00"
+@m_ostr2235 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 11, ptr bitcast ([6 x i8]* @m_cstr2234 to ptr) }}
+@m_cstr2236 = private unnamed_addr constant [10 x i8] c"print-all\00"
+@m_ostr2237 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2236 to ptr) }}
+@m_cstr2238 = private unnamed_addr constant [9 x i8] c"dump-all\00"
+@m_ostr2239 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 17, ptr bitcast ([9 x i8]* @m_cstr2238 to ptr) }}
+@m_cstr2240 = private unnamed_addr constant [14 x i8] c"mb-index-free\00"
+@m_ostr2241 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 27, ptr bitcast ([14 x i8]* @m_cstr2240 to ptr) }}
+define %oop @m_fn2242(%oop %env, %oop %name) {
 entry:
 	%t0 = alloca %oop
 	%r1 = inttoptr %word 0 to %oop
@@ -47621,9 +47666,9 @@ L1:
 	%r20 = call %oop @"m_gc/pop-root.code"(%oop %r18)
 	ret %oop %r8
 }
-@m_oclosure2231 = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @m_fn2230 to %oop), %"<string-h>"* null }}
-@m_cstr2232 = private unnamed_addr constant [48 x i8] c"populate-env-with-maru-primitives: final assert\00"
-@m_ostr2233 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 95, ptr bitcast ([48 x i8]* @m_cstr2232 to ptr) }}
+@m_oclosure2243 = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop, %oop)* @m_fn2242 to %oop), %"<string-h>"* null }}
+@m_cstr2244 = private unnamed_addr constant [48 x i8] c"populate-env-with-maru-primitives: final assert\00"
+@m_ostr2245 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 95, ptr bitcast ([48 x i8]* @m_cstr2244 to ptr) }}
 define %oop @m_populate-env-with-maru-primitives.code(%oop %env) {
 entry:
 	%t0 = alloca %oop
@@ -47653,14 +47698,14 @@ entry:
 	%r34 = icmp ne %oop %r33, null
 	br i1 %r34, label %L1, label %L2
 L2:
-	%r35 = getelementptr %"<header>", %"<header>"* @m_ostr2191, i32 1
+	%r35 = getelementptr %"<header>", %"<header>"* @m_ostr2203, i32 1
 	%r36 = call %oop @m_symbol.code(%oop %r35)
 	store %oop %r36, %oop* %t0
 	br label %L1
 L1:
 	%r38 = phi %oop [ %r36, %L2 ], [ %r33, %entry ]
 	store %oop %r38, %oop* @"m_+end+"
-	%r39 = getelementptr %"<header>", %"<header>"* @m_ostr2191, i32 1
+	%r39 = getelementptr %"<header>", %"<header>"* @m_ostr2203, i32 1
 	%r40 = call %oop @"m_string->symbol.code"(%oop %r39)
 	%r42 = load %oop, %oop* @"m_+end+"
 	%r43 = call %oop @m_environment-define.code(%oop %env, %oop %r40, %oop %r42)
@@ -47670,47 +47715,47 @@ L1:
 	%r50 = load %oop, %oop* @"m_symbol/true"
 	%r51 = call %oop @m_environment-define.code(%oop %env, %oop %r49, %oop %r50)
 	%r53 = inttoptr %word 0 to %oop
-	%r54 = getelementptr %"<header>", %"<header>"* @m_ostr2187, i32 1
+	%r54 = getelementptr %"<header>", %"<header>"* @m_ostr2199, i32 1
 	%r55 = getelementptr %"<header>", %"<header>"* @"m_safe/evaluator-stub", i32 1
 	%r56 = inttoptr %word 1 to %oop
 	%r57 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r54, %oop %r55, %oop %r56)
-	%r59 = getelementptr %"<header>", %"<header>"* @m_ostr2183, i32 1
+	%r59 = getelementptr %"<header>", %"<header>"* @m_ostr2195, i32 1
 	%r60 = getelementptr %"<header>", %"<header>"* @"m_onerr/evaluator-stub", i32 1
 	%r61 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r59, %oop %r60, %oop %r56)
-	%r63 = getelementptr %"<header>", %"<header>"* @m_ostr2179, i32 1
+	%r63 = getelementptr %"<header>", %"<header>"* @m_ostr2191, i32 1
 	%r64 = getelementptr %"<header>", %"<header>"* @"m_error-throw/evaluator-stub", i32 1
 	%r65 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r63, %oop %r64, %oop %r53)
-	%r67 = getelementptr %"<header>", %"<header>"* @m_ostr2165, i32 1
+	%r67 = getelementptr %"<header>", %"<header>"* @m_ostr2177, i32 1
 	%r68 = getelementptr %"<header>", %"<header>"* @"m_error-reset/evaluator-stub", i32 1
 	%r69 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r67, %oop %r68, %oop %r53)
-	%r71 = getelementptr %"<header>", %"<header>"* @m_ostr2161, i32 1
+	%r71 = getelementptr %"<header>", %"<header>"* @m_ostr2173, i32 1
 	%r72 = getelementptr %"<header>", %"<header>"* @"m_error-level/evaluator-stub", i32 1
 	%r73 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r71, %oop %r72, %oop %r53)
-	%r75 = getelementptr %"<header>", %"<header>"* @m_ostr2193, i32 1
+	%r75 = getelementptr %"<header>", %"<header>"* @m_ostr2205, i32 1
 	%r76 = getelementptr %"<header>", %"<header>"* @"m_run-program/evaluator-stub", i32 1
 	%r77 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r75, %oop %r76, %oop %r53)
-	%r79 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
+	%r79 = getelementptr %"<header>", %"<header>"* @m_ostr2149, i32 1
 	%r80 = getelementptr %"<header>", %"<header>"* @"m_spawn-program/evaluator-stub", i32 1
 	%r81 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r79, %oop %r80, %oop %r53)
-	%r83 = getelementptr %"<header>", %"<header>"* @m_ostr2133, i32 1
+	%r83 = getelementptr %"<header>", %"<header>"* @m_ostr2145, i32 1
 	%r84 = getelementptr %"<header>", %"<header>"* @"m_call-x86-64-machine-code/evaluator-stub", i32 1
 	%r85 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r83, %oop %r84, %oop %r53)
-	%r87 = getelementptr %"<header>", %"<header>"* @m_ostr2125, i32 1
+	%r87 = getelementptr %"<header>", %"<header>"* @m_ostr2137, i32 1
 	%r88 = getelementptr %"<header>", %"<header>"* @"m_pointer->target-function/evaluator-stub", i32 1
 	%r89 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r87, %oop %r88, %oop %r53)
-	%r91 = getelementptr %"<header>", %"<header>"* @m_ostr2121, i32 1
+	%r91 = getelementptr %"<header>", %"<header>"* @m_ostr2133, i32 1
 	%r92 = getelementptr %"<header>", %"<header>"* @"m_lower/$put-all/evaluator-stub", i32 1
 	%r93 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r91, %oop %r92, %oop %r53)
-	%r95 = getelementptr %"<header>", %"<header>"* @m_ostr2117, i32 1
+	%r95 = getelementptr %"<header>", %"<header>"* @m_ostr2129, i32 1
 	%r96 = getelementptr %"<header>", %"<header>"* @"m_string->integer/evaluator-stub", i32 1
 	%r97 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r95, %oop %r96, %oop %r53)
-	%r99 = getelementptr %"<header>", %"<header>"* @m_ostr2111, i32 1
+	%r99 = getelementptr %"<header>", %"<header>"* @m_ostr2123, i32 1
 	%r100 = getelementptr %"<header>", %"<header>"* @"m_string->number/evaluator-stub", i32 1
 	%r101 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r99, %oop %r100, %oop %r53)
-	%r103 = getelementptr %"<header>", %"<header>"* @m_ostr2105, i32 1
+	%r103 = getelementptr %"<header>", %"<header>"* @m_ostr2117, i32 1
 	%r104 = getelementptr %"<header>", %"<header>"* @"m_integer->string/evaluator-stub", i32 1
 	%r105 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r103, %oop %r104, %oop %r53)
-	%r107 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
+	%r107 = getelementptr %"<header>", %"<header>"* @m_ostr2109, i32 1
 	%r108 = getelementptr %"<header>", %"<header>"* @"m_number->string/evaluator-stub", i32 1
 	%r109 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r107, %oop %r108, %oop %r53)
 	%r111 = getelementptr %"<header>", %"<header>"* @m_ostr382, i32 1
@@ -47725,7 +47770,7 @@ L1:
 	%r123 = getelementptr %"<header>", %"<header>"* @m_ostr372, i32 1
 	%r124 = getelementptr %"<header>", %"<header>"* @"m_array-insert/evaluator-stub", i32 1
 	%r125 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r123, %oop %r124, %oop %r53)
-	%r127 = getelementptr %"<header>", %"<header>"* @m_ostr2085, i32 1
+	%r127 = getelementptr %"<header>", %"<header>"* @m_ostr2097, i32 1
 	%r128 = getelementptr %"<header>", %"<header>"* @"m_set-char-at/evaluator-stub", i32 1
 	%r129 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r127, %oop %r128, %oop %r53)
 	%r131 = getelementptr %"<header>", %"<header>"* @m_ostr380, i32 1
@@ -47734,7 +47779,7 @@ L1:
 	%r135 = getelementptr %"<header>", %"<header>"* @m_ostr368, i32 1
 	%r136 = getelementptr %"<header>", %"<header>"* @"m_set-array-at/evaluator-stub", i32 1
 	%r137 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r135, %oop %r136, %oop %r53)
-	%r139 = getelementptr %"<header>", %"<header>"* @m_ostr2077, i32 1
+	%r139 = getelementptr %"<header>", %"<header>"* @m_ostr2089, i32 1
 	%r140 = getelementptr %"<header>", %"<header>"* @"m_char-at/evaluator-stub", i32 1
 	%r141 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r139, %oop %r140, %oop %r53)
 	%r143 = getelementptr %"<header>", %"<header>"* @m_ostr378, i32 1
@@ -47752,22 +47797,22 @@ L1:
 	%r159 = getelementptr %"<header>", %"<header>"* @m_ostr364, i32 1
 	%r160 = getelementptr %"<header>", %"<header>"* @"m_array-length/evaluator-stub", i32 1
 	%r161 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r159, %oop %r160, %oop %r53)
-	%r163 = getelementptr %"<header>", %"<header>"* @m_ostr2055, i32 1
+	%r163 = getelementptr %"<header>", %"<header>"* @m_ostr2067, i32 1
 	%r164 = getelementptr %"<header>", %"<header>"* @"m_long->lower-cell/evaluator-stub", i32 1
 	%r165 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r163, %oop %r164, %oop %r53)
-	%r167 = getelementptr %"<header>", %"<header>"* @m_ostr2051, i32 1
+	%r167 = getelementptr %"<header>", %"<header>"* @m_ostr2063, i32 1
 	%r168 = getelementptr %"<header>", %"<header>"* @"m_lower-cell->long/evaluator-stub", i32 1
 	%r169 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r167, %oop %r168, %oop %r53)
-	%r171 = getelementptr %"<header>", %"<header>"* @m_ostr2047, i32 1
+	%r171 = getelementptr %"<header>", %"<header>"* @m_ostr2059, i32 1
 	%r172 = getelementptr %"<header>", %"<header>"* @"m_set-oop-at/evaluator-stub", i32 1
 	%r173 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r171, %oop %r172, %oop %r53)
-	%r175 = getelementptr %"<header>", %"<header>"* @m_ostr2041, i32 1
+	%r175 = getelementptr %"<header>", %"<header>"* @m_ostr2053, i32 1
 	%r176 = getelementptr %"<header>", %"<header>"* @"m_oop-at/evaluator-stub", i32 1
 	%r177 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r175, %oop %r176, %oop %r53)
-	%r179 = getelementptr %"<header>", %"<header>"* @m_ostr2037, i32 1
+	%r179 = getelementptr %"<header>", %"<header>"* @m_ostr2049, i32 1
 	%r180 = getelementptr %"<header>", %"<header>"* @"m_set-cdr/evaluator-stub", i32 1
 	%r181 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r179, %oop %r180, %oop %r53)
-	%r183 = getelementptr %"<header>", %"<header>"* @m_ostr2029, i32 1
+	%r183 = getelementptr %"<header>", %"<header>"* @m_ostr2041, i32 1
 	%r184 = getelementptr %"<header>", %"<header>"* @"m_set-car/evaluator-stub", i32 1
 	%r185 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r183, %oop %r184, %oop %r53)
 	%r187 = getelementptr %"<header>", %"<header>"* @m_ostr202, i32 1
@@ -47785,70 +47830,70 @@ L1:
 	%r203 = getelementptr %"<header>", %"<header>"* @m_ostr190, i32 1
 	%r204 = getelementptr %"<header>", %"<header>"* @"m_type-of/evaluator-stub", i32 1
 	%r205 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r203, %oop %r204, %oop %r53)
-	%r207 = getelementptr %"<header>", %"<header>"* @m_ostr2195, i32 1
+	%r207 = getelementptr %"<header>", %"<header>"* @m_ostr2207, i32 1
 	%r208 = getelementptr %"<header>", %"<header>"* @"m_warn/evaluator-stub", i32 1
 	%r209 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r207, %oop %r208, %oop %r53)
-	%r211 = getelementptr %"<header>", %"<header>"* @m_ostr2011, i32 1
+	%r211 = getelementptr %"<header>", %"<header>"* @m_ostr2023, i32 1
 	%r212 = getelementptr %"<header>", %"<header>"* @"m_exit/evaluator-stub", i32 1
 	%r213 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r211, %oop %r212, %oop %r53)
-	%r215 = getelementptr %"<header>", %"<header>"* @m_ostr2197, i32 1
+	%r215 = getelementptr %"<header>", %"<header>"* @m_ostr2209, i32 1
 	%r216 = getelementptr %"<header>", %"<header>"* @"m_=/evaluator-stub", i32 1
 	%r217 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r215, %oop %r216, %oop %r53)
-	%r219 = getelementptr %"<header>", %"<header>"* @m_ostr2199, i32 1
+	%r219 = getelementptr %"<header>", %"<header>"* @m_ostr2211, i32 1
 	%r220 = getelementptr %"<header>", %"<header>"* @"m_>/evaluator-stub", i32 1
 	%r221 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r219, %oop %r220, %oop %r53)
-	%r223 = getelementptr %"<header>", %"<header>"* @m_ostr2201, i32 1
+	%r223 = getelementptr %"<header>", %"<header>"* @m_ostr2213, i32 1
 	%r224 = getelementptr %"<header>", %"<header>"* @"m_>=/evaluator-stub", i32 1
 	%r225 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r223, %oop %r224, %oop %r53)
-	%r227 = getelementptr %"<header>", %"<header>"* @m_ostr2203, i32 1
+	%r227 = getelementptr %"<header>", %"<header>"* @m_ostr2215, i32 1
 	%r228 = getelementptr %"<header>", %"<header>"* @"m_<=/evaluator-stub", i32 1
 	%r229 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r227, %oop %r228, %oop %r53)
-	%r231 = getelementptr %"<header>", %"<header>"* @m_ostr2205, i32 1
+	%r231 = getelementptr %"<header>", %"<header>"* @m_ostr2217, i32 1
 	%r232 = getelementptr %"<header>", %"<header>"* @"m_</evaluator-stub", i32 1
 	%r233 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r231, %oop %r232, %oop %r53)
-	%r235 = getelementptr %"<header>", %"<header>"* @m_ostr1995, i32 1
+	%r235 = getelementptr %"<header>", %"<header>"* @m_ostr2007, i32 1
 	%r236 = getelementptr %"<header>", %"<header>"* @"m_bitwise-shift/evaluator-stub", i32 1
 	%r237 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r235, %oop %r236, %oop %r53)
-	%r239 = getelementptr %"<header>", %"<header>"* @m_ostr1991, i32 1
+	%r239 = getelementptr %"<header>", %"<header>"* @m_ostr2003, i32 1
 	%r240 = getelementptr %"<header>", %"<header>"* @"m_bitwise-not/evaluator-stub", i32 1
 	%r241 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r239, %oop %r240, %oop %r53)
-	%r243 = getelementptr %"<header>", %"<header>"* @m_ostr2207, i32 1
+	%r243 = getelementptr %"<header>", %"<header>"* @m_ostr2219, i32 1
 	%r244 = getelementptr %"<header>", %"<header>"* @"m_bitwise-xor/evaluator-stub", i32 1
 	%r245 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r243, %oop %r244, %oop %r53)
-	%r247 = getelementptr %"<header>", %"<header>"* @m_ostr2209, i32 1
+	%r247 = getelementptr %"<header>", %"<header>"* @m_ostr2221, i32 1
 	%r248 = getelementptr %"<header>", %"<header>"* @"m_bitwise-or/evaluator-stub", i32 1
 	%r249 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r247, %oop %r248, %oop %r53)
-	%r251 = getelementptr %"<header>", %"<header>"* @m_ostr2211, i32 1
+	%r251 = getelementptr %"<header>", %"<header>"* @m_ostr2223, i32 1
 	%r252 = getelementptr %"<header>", %"<header>"* @"m_bitwise-and/evaluator-stub", i32 1
 	%r253 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r251, %oop %r252, %oop %r53)
-	%r255 = getelementptr %"<header>", %"<header>"* @m_ostr2213, i32 1
+	%r255 = getelementptr %"<header>", %"<header>"* @m_ostr2225, i32 1
 	%r256 = getelementptr %"<header>", %"<header>"* @"m_*/evaluator-stub", i32 1
 	%r257 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r255, %oop %r256, %oop %r53)
-	%r259 = getelementptr %"<header>", %"<header>"* @m_ostr2215, i32 1
+	%r259 = getelementptr %"<header>", %"<header>"* @m_ostr2227, i32 1
 	%r260 = getelementptr %"<header>", %"<header>"* @"m_//evaluator-stub", i32 1
 	%r261 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r259, %oop %r260, %oop %r53)
-	%r263 = getelementptr %"<header>", %"<header>"* @m_ostr2217, i32 1
+	%r263 = getelementptr %"<header>", %"<header>"* @m_ostr2229, i32 1
 	%r264 = getelementptr %"<header>", %"<header>"* @"m_+/evaluator-stub", i32 1
 	%r265 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r263, %oop %r264, %oop %r53)
-	%r267 = getelementptr %"<header>", %"<header>"* @m_ostr1919, i32 1
+	%r267 = getelementptr %"<header>", %"<header>"* @m_ostr1931, i32 1
 	%r268 = getelementptr %"<header>", %"<header>"* @"m_-/evaluator-stub", i32 1
 	%r269 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r267, %oop %r268, %oop %r53)
-	%r271 = getelementptr %"<header>", %"<header>"* @m_ostr1965, i32 1
+	%r271 = getelementptr %"<header>", %"<header>"* @m_ostr1977, i32 1
 	%r272 = getelementptr %"<header>", %"<header>"* @"m_not/evaluator-stub", i32 1
 	%r273 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r271, %oop %r272, %oop %r53)
 	%r275 = getelementptr %"<header>", %"<header>"* @m_ostr280, i32 1
 	%r276 = getelementptr %"<header>", %"<header>"* @"m_quote/evaluator-stub", i32 1
 	%r277 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r275, %oop %r276, %oop %r56)
-	%r279 = getelementptr %"<header>", %"<header>"* @m_ostr2219, i32 1
+	%r279 = getelementptr %"<header>", %"<header>"* @m_ostr2231, i32 1
 	%r280 = getelementptr %"<header>", %"<header>"* @"m_and/evaluator-stub", i32 1
 	%r281 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r279, %oop %r280, %oop %r56)
-	%r283 = getelementptr %"<header>", %"<header>"* @m_ostr2221, i32 1
+	%r283 = getelementptr %"<header>", %"<header>"* @m_ostr2233, i32 1
 	%r284 = getelementptr %"<header>", %"<header>"* @"m_or/evaluator-stub", i32 1
 	%r285 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r283, %oop %r284, %oop %r56)
-	%r287 = getelementptr %"<header>", %"<header>"* @m_ostr1955, i32 1
+	%r287 = getelementptr %"<header>", %"<header>"* @m_ostr1967, i32 1
 	%r288 = getelementptr %"<header>", %"<header>"* @"m_if/evaluator-stub", i32 1
 	%r289 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r287, %oop %r288, %oop %r56)
-	%r291 = getelementptr %"<header>", %"<header>"* @m_ostr2223, i32 1
+	%r291 = getelementptr %"<header>", %"<header>"* @m_ostr2235, i32 1
 	%r292 = getelementptr %"<header>", %"<header>"* @"m_while/evaluator-stub", i32 1
 	%r293 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r291, %oop %r292, %oop %r56)
 	%r295 = getelementptr %"<header>", %"<header>"* @m_ostr278, i32 1
@@ -47866,10 +47911,10 @@ L1:
 	%r311 = getelementptr %"<header>", %"<header>"* @m_ostr276, i32 1
 	%r312 = getelementptr %"<header>", %"<header>"* @"m_define/evaluator-stub", i32 1
 	%r313 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r311, %oop %r312, %oop %r56)
-	%r315 = getelementptr %"<header>", %"<header>"* @m_ostr1901, i32 1
+	%r315 = getelementptr %"<header>", %"<header>"* @m_ostr1913, i32 1
 	%r316 = getelementptr %"<header>", %"<header>"* @"m_load/evaluator-stub", i32 1
 	%r317 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r315, %oop %r316, %oop %r53)
-	%r319 = getelementptr %"<header>", %"<header>"* @m_ostr1897, i32 1
+	%r319 = getelementptr %"<header>", %"<header>"* @m_ostr1909, i32 1
 	%r320 = getelementptr %"<header>", %"<header>"* @"m_image-source/evaluator-stub", i32 1
 	%r321 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r319, %oop %r320, %oop %r53)
 	%r323 = getelementptr %"<header>", %"<header>"* @m_ostr1577, i32 1
@@ -48055,10 +48100,10 @@ L1:
 	%r563 = getelementptr %"<header>", %"<header>"* @m_ostr288, i32 1
 	%r564 = getelementptr %"<header>", %"<header>"* @"m_apply/evaluator-stub", i32 1
 	%r565 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r563, %oop %r564, %oop %r53)
-	%r567 = getelementptr %"<header>", %"<header>"* @m_ostr2225, i32 1
+	%r567 = getelementptr %"<header>", %"<header>"* @m_ostr2237, i32 1
 	%r568 = getelementptr %"<header>", %"<header>"* @"m_print-all/evaluator-stub", i32 1
 	%r569 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r567, %oop %r568, %oop %r53)
-	%r571 = getelementptr %"<header>", %"<header>"* @m_ostr2227, i32 1
+	%r571 = getelementptr %"<header>", %"<header>"* @m_ostr2239, i32 1
 	%r572 = getelementptr %"<header>", %"<header>"* @"m_dump-all/evaluator-stub", i32 1
 	%r573 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r571, %oop %r572, %oop %r53)
 	%r575 = getelementptr %"<header>", %"<header>"* @m_ostr81, i32 1
@@ -48226,7 +48271,7 @@ L1:
 	%r791 = getelementptr %"<header>", %"<header>"* @m_ostr510, i32 1
 	%r792 = getelementptr %"<header>", %"<header>"* @"m_mb-typed-load/evaluator-stub", i32 1
 	%r793 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r791, %oop %r792, %oop %r53)
-	%r795 = getelementptr %"<header>", %"<header>"* @m_ostr2229, i32 1
+	%r795 = getelementptr %"<header>", %"<header>"* @m_ostr2241, i32 1
 	%r796 = getelementptr %"<header>", %"<header>"* @"m_mb-index-free/evaluator-stub", i32 1
 	%r797 = call %oop @"m_%instantiate-vm-function.code"(%oop %env, %oop %r795, %oop %r796, %oop %r53)
 	%r799 = getelementptr %"<header>", %"<header>"* @m_ostr504, i32 1
@@ -48335,7 +48380,7 @@ L1:
 	%r935 = getelementptr %oop, %oop %r932, %word 1
 	%r934 = load %oop, %oop %r935
 	store %oop %r934, %oop* @"m_fixed-primitive-function/set"
-	%r937 = getelementptr %"<header>", %"<header>"* @m_oclosure2231, i32 1
+	%r937 = getelementptr %"<header>", %"<header>"* @m_oclosure2243, i32 1
 	%r938 = load %oop, %oop* @"m_symbol/*expanders*"
 	%r939 = bitcast %oop %r937 to %"<target-function>"*
 	%r942 = getelementptr %oop, %oop %r939, %word 0
@@ -48396,7 +48441,7 @@ L4:
 	br i1 %r1011, label %L3, label %L9
 L9:
 	%r1012 = call %oop @m_error-prologue.code()
-	%r1014 = getelementptr %"<header>", %"<header>"* @m_ostr2233, i32 1
+	%r1014 = getelementptr %"<header>", %"<header>"* @m_ostr2245, i32 1
 	%r1015 = call %oop @"m_%error.code"(%oop %r1014)
 	%r1017 = call %oop @m_error-epilogue.code()
 	br label %L3
@@ -48404,15 +48449,15 @@ L3:
 	%r1019 = phi %oop [ %r1017, %L9 ], [ %r1010, %L4 ]
 	ret %oop %r1019
 }
-@m_cstr2234 = private unnamed_addr constant [34 x i8] c"populate-env-with-maru-primitives\00"
-@m_ostr2235 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 67, ptr bitcast ([34 x i8]* @m_cstr2234 to ptr) }}
-@m_populate-env-with-maru-primitives = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_populate-env-with-maru-primitives.code to %oop), %"<string-h>"* @m_ostr2235 }}
-@m_cstr2236 = private unnamed_addr constant [5 x i8] c"maru\00"
-@m_ostr2237 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr2236 to ptr) }}
-@m_cstr2238 = private unnamed_addr constant [7 x i8] c"*maru*\00"
-@m_ostr2239 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 13, ptr bitcast ([7 x i8]* @m_cstr2238 to ptr) }}
-@m_cstr2240 = private unnamed_addr constant [10 x i8] c"maru-user\00"
-@m_ostr2241 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2240 to ptr) }}
+@m_cstr2246 = private unnamed_addr constant [34 x i8] c"populate-env-with-maru-primitives\00"
+@m_ostr2247 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 67, ptr bitcast ([34 x i8]* @m_cstr2246 to ptr) }}
+@m_populate-env-with-maru-primitives = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop (%oop)* @m_populate-env-with-maru-primitives.code to %oop), %"<string-h>"* @m_ostr2247 }}
+@m_cstr2248 = private unnamed_addr constant [5 x i8] c"maru\00"
+@m_ostr2249 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 9, ptr bitcast ([5 x i8]* @m_cstr2248 to ptr) }}
+@m_cstr2250 = private unnamed_addr constant [7 x i8] c"*maru*\00"
+@m_ostr2251 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 13, ptr bitcast ([7 x i8]* @m_cstr2250 to ptr) }}
+@m_cstr2252 = private unnamed_addr constant [10 x i8] c"maru-user\00"
+@m_ostr2253 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2252 to ptr) }}
 define %oop @m_initialize-vm.code() {
 entry:
 	%r1 = inttoptr %word 0 to %oop
@@ -48433,45 +48478,45 @@ entry:
 	store %oop %r25, %oop* @"m_*call-stack*"
 	%r27 = call %oop @m_environment.code(%oop %r1, %oop %r1, %oop %r1)
 	store %oop %r27, %oop* @"m_*maru*"
-	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2237, i32 1
+	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2249, i32 1
 	%r31 = load %oop, %oop* @"m_*maru*"
 	%r32 = getelementptr %oop, %oop %r31, %word 5
 	store %oop %r29, %oop %r32
 	%r34 = load %oop, %oop* @"m_*maru*"
 	%r35 = call %oop @m_populate-env-with-maru-primitives.code(%oop %r34)
 	%r37 = load %oop, %oop* @"m_*maru*"
-	%r38 = getelementptr %"<header>", %"<header>"* @m_ostr2239, i32 1
+	%r38 = getelementptr %"<header>", %"<header>"* @m_ostr2251, i32 1
 	%r39 = call %oop @"m_string->symbol.code"(%oop %r38)
 	%r41 = load %oop, %oop* @"m_*maru*"
 	%r42 = call %oop @m_environment-define.code(%oop %r37, %oop %r39, %oop %r41)
 	%r44 = load %oop, %oop* @"m_*maru*"
 	%r45 = call %oop @m_environment.code(%oop %r44, %oop %r1, %oop %r1)
-	%r47 = getelementptr %"<header>", %"<header>"* @m_ostr2241, i32 1
+	%r47 = getelementptr %"<header>", %"<header>"* @m_ostr2253, i32 1
 	%r48 = getelementptr %oop, %oop %r45, %word 5
 	store %oop %r47, %oop %r48
 	store %oop %r45, %oop* @"m_*globals*"
 	%r50 = call %oop @m_capture-well-known-globals.code()
 	ret %oop %r1
 }
-@m_cstr2242 = private unnamed_addr constant [14 x i8] c"initialize-vm\00"
-@m_ostr2243 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 27, ptr bitcast ([14 x i8]* @m_cstr2242 to ptr) }}
-@m_initialize-vm = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop ()* @m_initialize-vm.code to %oop), %"<string-h>"* @m_ostr2243 }}
-@m_cstr2244 = private unnamed_addr constant [7 x i8] c"Heap: \00"
-@m_ostr2245 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 13, ptr bitcast ([7 x i8]* @m_cstr2244 to ptr) }}
-@m_cstr2246 = private unnamed_addr constant [13 x i8] c" objects in \00"
-@m_ostr2247 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 25, ptr bitcast ([13 x i8]* @m_cstr2246 to ptr) }}
-@m_cstr2248 = private unnamed_addr constant [9 x i8] c" bytes, \00"
-@m_ostr2249 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 17, ptr bitcast ([9 x i8]* @m_cstr2248 to ptr) }}
-@m_cstr2250 = private unnamed_addr constant [14 x i8] c" bytes free, \00"
-@m_ostr2251 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 27, ptr bitcast ([14 x i8]* @m_cstr2250 to ptr) }}
-@m_cstr2252 = private unnamed_addr constant [10 x i8] c" GC runs\0A\00"
-@m_ostr2253 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2252 to ptr) }}
+@m_cstr2254 = private unnamed_addr constant [14 x i8] c"initialize-vm\00"
+@m_ostr2255 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 27, ptr bitcast ([14 x i8]* @m_cstr2254 to ptr) }}
+@m_initialize-vm = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop ()* @m_initialize-vm.code to %oop), %"<string-h>"* @m_ostr2255 }}
+@m_cstr2256 = private unnamed_addr constant [7 x i8] c"Heap: \00"
+@m_ostr2257 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 13, ptr bitcast ([7 x i8]* @m_cstr2256 to ptr) }}
+@m_cstr2258 = private unnamed_addr constant [13 x i8] c" objects in \00"
+@m_ostr2259 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 25, ptr bitcast ([13 x i8]* @m_cstr2258 to ptr) }}
+@m_cstr2260 = private unnamed_addr constant [9 x i8] c" bytes, \00"
+@m_ostr2261 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 17, ptr bitcast ([9 x i8]* @m_cstr2260 to ptr) }}
+@m_cstr2262 = private unnamed_addr constant [14 x i8] c" bytes free, \00"
+@m_ostr2263 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 27, ptr bitcast ([14 x i8]* @m_cstr2262 to ptr) }}
+@m_cstr2264 = private unnamed_addr constant [10 x i8] c" GC runs\0A\00"
+@m_ostr2265 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 19, ptr bitcast ([10 x i8]* @m_cstr2264 to ptr) }}
 define %oop @"m_gc/print-statistics.code"() {
 entry:
 	%r1 = load %oop, %oop* @"m_*maru*"
 	%r2 = load %oop, %oop* @"m_symbol/*error-output*"
 	%r3 = call %oop @m_variable-value.code(%oop %r1, %oop %r2)
-	%r5 = getelementptr %"<header>", %"<header>"* @m_ostr2245, i32 1
+	%r5 = getelementptr %"<header>", %"<header>"* @m_ostr2257, i32 1
 	%r6 = inttoptr %word 0 to %oop
 	%r7 = call %oop @m_do-print.code(%oop %r3, %oop %r5, %oop %r6)
 	%r9 = load %oop, %oop* @"m_*maru*"
@@ -48486,7 +48531,7 @@ entry:
 	%r25 = load %oop, %oop* @"m_*maru*"
 	%r26 = load %oop, %oop* @"m_symbol/*error-output*"
 	%r27 = call %oop @m_variable-value.code(%oop %r25, %oop %r26)
-	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2247, i32 1
+	%r29 = getelementptr %"<header>", %"<header>"* @m_ostr2259, i32 1
 	%r30 = call %oop @m_do-print.code(%oop %r27, %oop %r29, %oop %r6)
 	%r32 = load %oop, %oop* @"m_*maru*"
 	%r33 = load %oop, %oop* @"m_symbol/*error-output*"
@@ -48500,7 +48545,7 @@ entry:
 	%r47 = load %oop, %oop* @"m_*maru*"
 	%r48 = load %oop, %oop* @"m_symbol/*error-output*"
 	%r49 = call %oop @m_variable-value.code(%oop %r47, %oop %r48)
-	%r51 = getelementptr %"<header>", %"<header>"* @m_ostr2249, i32 1
+	%r51 = getelementptr %"<header>", %"<header>"* @m_ostr2261, i32 1
 	%r52 = call %oop @m_do-print.code(%oop %r49, %oop %r51, %oop %r6)
 	%r54 = load %oop, %oop* @"m_*maru*"
 	%r55 = load %oop, %oop* @"m_symbol/*error-output*"
@@ -48514,7 +48559,7 @@ entry:
 	%r69 = load %oop, %oop* @"m_*maru*"
 	%r70 = load %oop, %oop* @"m_symbol/*error-output*"
 	%r71 = call %oop @m_variable-value.code(%oop %r69, %oop %r70)
-	%r73 = getelementptr %"<header>", %"<header>"* @m_ostr2251, i32 1
+	%r73 = getelementptr %"<header>", %"<header>"* @m_ostr2263, i32 1
 	%r74 = call %oop @m_do-print.code(%oop %r71, %oop %r73, %oop %r6)
 	%r76 = load %oop, %oop* @"m_*maru*"
 	%r77 = load %oop, %oop* @"m_symbol/*error-output*"
@@ -48528,10 +48573,10 @@ entry:
 	%r91 = load %oop, %oop* @"m_*maru*"
 	%r92 = load %oop, %oop* @"m_symbol/*error-output*"
 	%r93 = call %oop @m_variable-value.code(%oop %r91, %oop %r92)
-	%r95 = getelementptr %"<header>", %"<header>"* @m_ostr2253, i32 1
+	%r95 = getelementptr %"<header>", %"<header>"* @m_ostr2265, i32 1
 	%r96 = tail call %oop @m_do-print.code(%oop %r93, %oop %r95, %oop %r6)
 	ret %oop %r96
 }
-@m_cstr2254 = private unnamed_addr constant [20 x i8] c"gc/print-statistics\00"
-@m_ostr2255 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr2254 to ptr) }}
-@"m_gc/print-statistics" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop ()* @"m_gc/print-statistics.code" to %oop), %"<string-h>"* @m_ostr2255 }}
+@m_cstr2266 = private unnamed_addr constant [20 x i8] c"gc/print-statistics\00"
+@m_ostr2267 = private unnamed_addr constant %"<string-h>" { %"<header>" { %word 3, %word 12}, %"<string>" { %word 39, ptr bitcast ([20 x i8]* @m_cstr2266 to ptr) }}
+@"m_gc/print-statistics" = private unnamed_addr constant %"<target-function-h>" { %"<header>" { %word 3, %word 19}, %"<target-function>" { %oop bitcast (%oop ()* @"m_gc/print-statistics.code" to %oop), %"<string-h>"* @m_ostr2267 }}

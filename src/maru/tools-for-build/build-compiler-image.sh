@@ -29,7 +29,7 @@ fi
  --define target/os linux --define target/abi gnu --define target/platform linux \
  --define feature/profiler/build false \
  --define '+ld.so-path+' /lib64/ld-linux-x86-64.so.2 --define elf-emission-type '' \
- source/bootstrapping/prepare.l boot.l source/veir-ir.l source/bootstrapping/host-ready.l \
+ source/bootstrapping/prepare.l boot.l source/veir-ir.l source/veir-meta.l source/veir-lang.l source/bootstrapping/host-ready.l \
  source/bootstrapping/early.l boot.l source/bootstrapping/late.l \
  source/platforms/load-platform.l image/eval.l \
  source/platforms/run-compiler.l "$WORK/compiler.ll"
