@@ -1,0 +1,39 @@
+--- vendor/lean-nano-llvm-alias-0061/LeanNanoLlvm/Run.lean	2026-12-28 18:37:33.088322354 +0900
++++ vendor/lean-nano-llvm-alias-0062/LeanNanoLlvm/Run.lean	2026-12-28 18:59:27.246822273 +0900
+@@ -384,15 +384,27 @@
+               match aliasTypeErr with
+               | some err => pure (.error err)
+               | none =>
+-                let newAliasRecs := lp.aliasRecords.filter fun pr =>
+-                  !(acc.aliasRecords.any fun q => q.1 == pr.1)
+-                let newAliasTypes := lp.aliasTypes.filter fun pr =>
+-                  !(acc.aliasTypes.any fun q => q.1 == pr.1)
+-                let merged : AST.Parser.ParsedModule := { acc with
+-                  topLevel := { entities := acc.topLevel.entities ++ lp.topLevel.entities }
+-                  aliasRecords := acc.aliasRecords ++ newAliasRecs
+-                  aliasTypes := acc.aliasTypes ++ newAliasTypes }
+-                go rest merged
++                let mut aliasVisErr : Option String := none
++                for (an, alk, avis) in lp.aliasLinkageVis do
++                  if alk == "internal" || alk == "private" then
++                    aliasVisErr := some s!"LINK_ERROR: alias @{AST.RawId.toString an} is not exported (linkage {alk})"
++                  else if mode == "shared" && (avis == "hidden" || avis == "protected") then
++                    aliasVisErr := some s!"LINK_ERROR: alias @{AST.RawId.toString an} is not exported (visibility {avis})"
++                match aliasVisErr with
++                | some err => pure (.error err)
++                | none =>
++                  let newAliasRecs := lp.aliasRecords.filter fun pr =>
++                    !(acc.aliasRecords.any fun q => q.1 == pr.1)
++                  let newAliasTypes := lp.aliasTypes.filter fun pr =>
++                    !(acc.aliasTypes.any fun q => q.1 == pr.1)
++                  let newAliasAttrs := lp.aliasLinkageVis.filter fun pr =>
++                    !(acc.aliasLinkageVis.any fun q => q.1 == pr.1)
++                  let merged : AST.Parser.ParsedModule := { acc with
++                    topLevel := { entities := acc.topLevel.entities ++ lp.topLevel.entities }
++                    aliasRecords := acc.aliasRecords ++ newAliasRecs
++                    aliasTypes := acc.aliasTypes ++ newAliasTypes
++                    aliasLinkageVis := acc.aliasLinkageVis ++ newAliasAttrs }
++                  go rest merged
+   go paths base
+ 
+ /-- `lean-nano-llvm run <args>`. -/

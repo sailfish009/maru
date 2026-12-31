@@ -1,0 +1,334 @@
+{
+  "schema": "maru-semantic-refinement-cert-v2",
+  "checker_version": "maru-semantic-cert-checker-v2",
+  "allowed_effects": [
+    "pure",
+    "control",
+    "mem-read",
+    "mem-write",
+    "mem-local",
+    "call"
+  ],
+  "allowed_frames": [
+    "none",
+    "fresh_stack_slot",
+    "arbitrary_external_frame",
+    "AgreesOutsideMem(element)"
+  ],
+  "allowed_assumptions": [
+    "model/agrees-outside-element",
+    "model/align=8",
+    "model/alignment=1",
+    "model/alignment=8",
+    "model/argument-order-preserved",
+    "model/bitwidth=4",
+    "model/callee-signature-match",
+    "model/divisor-nonzero",
+    "model/element-size=%oop=8",
+    "model/element-size=i8=1",
+    "model/external-frame-assumed",
+    "model/fresh-allocation",
+    "model/i8-byte-index",
+    "model/in-bounds-index",
+    "model/layout-64bit",
+    "model/mem-bytes=32",
+    "model/no-aliasing-in-domain",
+    "model/no-pointer-overflow",
+    "model/no-signed-div-overflow",
+    "model/no-ub-in-domain",
+    "model/pointer-size=64",
+    "model/result-bitpattern-preserved",
+    "model/return-value-preserved",
+    "model/shift-in-range",
+    "model/ssa-predecessor-edge",
+    "model/stack-frame-local",
+    "model/trunc-range",
+    "model/valid-phi-edge",
+    "model/void-or-one-return",
+    "model/word-alias-i64"
+  ],
+  "forbidden": [
+    "sorry",
+    "unchecked-axiom",
+    "oracle"
+  ],
+  "certificates": [
+    {
+      "id": "op-add",
+      "opcode": "add",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "old %word alias i64 == normalized i64 add on bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model arith_binop)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/word-alias-i64",
+        "model/no-ub-in-domain",
+        "model/result-bitpattern-preserved"
+      ],
+      "model": "arith_binop",
+      "runtime_count": 90
+    },
+    {
+      "id": "op-alloca",
+      "opcode": "alloca",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "mem-local",
+      "frame": "fresh_stack_slot",
+      "relation": "alloca returns fresh aligned local stack block; no observable memory alias",
+      "domain": "bounded exhaustive finite model (see checker model alloca_fresh)",
+      "assumptions": [
+        "model/pointer-size=64",
+        "model/align=8",
+        "model/fresh-allocation",
+        "model/stack-frame-local"
+      ],
+      "model": "alloca_fresh",
+      "runtime_count": 995
+    },
+    {
+      "id": "op-and",
+      "opcode": "and",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "old %word alias i64 == normalized i64 and on bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model arith_binop)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/word-alias-i64",
+        "model/no-ub-in-domain",
+        "model/result-bitpattern-preserved"
+      ],
+      "model": "arith_binop",
+      "runtime_count": 20
+    },
+    {
+      "id": "op-ashr",
+      "opcode": "ashr",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "old %word alias i64 == normalized i64 ashr on bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model arith_binop)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/word-alias-i64",
+        "model/no-ub-in-domain",
+        "model/shift-in-range"
+      ],
+      "model": "arith_binop",
+      "runtime_count": 360
+    },
+    {
+      "id": "op-call",
+      "opcode": "call",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "call",
+      "frame": "arbitrary_external_frame",
+      "relation": "callee/argument order/types/return value preserved modulo alias/ptr canonicalization; external frame arbitrary",
+      "domain": "bounded exhaustive finite model (see checker model call_sig)",
+      "assumptions": [
+        "model/callee-signature-match",
+        "model/argument-order-preserved",
+        "model/return-value-preserved",
+        "model/external-frame-assumed"
+      ],
+      "model": "call_sig",
+      "runtime_count": 7784
+    },
+    {
+      "id": "op-getelementptr",
+      "opcode": "getelementptr",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "typed/struct/oop GEP address == byte GEP with computed layout/mul on bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model gep_layout)",
+      "assumptions": [
+        "model/pointer-size=64",
+        "model/no-pointer-overflow",
+        "model/layout-64bit",
+        "model/i8-byte-index"
+      ],
+      "model": "gep_layout",
+      "runtime_count": 6027
+    },
+    {
+      "id": "op-mul",
+      "opcode": "mul",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "old %word alias i64 == normalized i64 mul on bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model arith_binop)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/word-alias-i64",
+        "model/no-ub-in-domain",
+        "model/result-bitpattern-preserved"
+      ],
+      "model": "arith_binop",
+      "runtime_count": 50
+    },
+    {
+      "id": "op-or",
+      "opcode": "or",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "old %word alias i64 == normalized i64 or on bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model arith_binop)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/word-alias-i64",
+        "model/no-ub-in-domain",
+        "model/result-bitpattern-preserved"
+      ],
+      "model": "arith_binop",
+      "runtime_count": 166
+    },
+    {
+      "id": "op-phi",
+      "opcode": "phi",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "phi selects value on matching predecessor edge; SSA edge/dataflow preserved",
+      "domain": "bounded exhaustive finite model (see checker model phi_edge)",
+      "assumptions": [
+        "model/valid-phi-edge",
+        "model/ssa-predecessor-edge",
+        "model/word-alias-i64"
+      ],
+      "model": "phi_edge",
+      "runtime_count": 1867
+    },
+    {
+      "id": "op-ret",
+      "opcode": "ret",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "control",
+      "frame": "none",
+      "relation": "return value/void type preserved modulo alias/ptr canonicalization",
+      "domain": "bounded exhaustive finite model (see checker model ret_value)",
+      "assumptions": [
+        "model/return-value-preserved",
+        "model/void-or-one-return"
+      ],
+      "model": "ret_value",
+      "runtime_count": 546
+    },
+    {
+      "id": "op-sdiv",
+      "opcode": "sdiv",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "old %word alias i64 == normalized i64 sdiv for nonzero divisors in bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model arith_sdiv)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/word-alias-i64",
+        "model/no-ub-in-domain",
+        "model/divisor-nonzero",
+        "model/no-signed-div-overflow"
+      ],
+      "model": "arith_sdiv",
+      "runtime_count": 9
+    },
+    {
+      "id": "op-shl",
+      "opcode": "shl",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "old %word alias i64 == normalized i64 shl on bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model arith_binop)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/word-alias-i64",
+        "model/no-ub-in-domain",
+        "model/shift-in-range"
+      ],
+      "model": "arith_binop",
+      "runtime_count": 167
+    },
+    {
+      "id": "op-sub",
+      "opcode": "sub",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "old %word alias i64 == normalized i64 sub on bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model arith_binop)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/word-alias-i64",
+        "model/no-ub-in-domain",
+        "model/result-bitpattern-preserved"
+      ],
+      "model": "arith_binop",
+      "runtime_count": 71
+    },
+    {
+      "id": "op-trunc",
+      "opcode": "trunc",
+      "source_ref": "runtime/maru-socket.ll",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "old i32->i8 trunc == normalized i32->i8 trunc on bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model trunc_value)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/word-alias-i64",
+        "model/trunc-range"
+      ],
+      "model": "trunc_value",
+      "runtime_count": 1
+    },
+    {
+      "id": "op-xor",
+      "opcode": "xor",
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "pure",
+      "frame": "none",
+      "relation": "old %word alias i64 == normalized i64 xor on bounded domain",
+      "domain": "bounded exhaustive finite model (see checker model arith_binop)",
+      "assumptions": [
+        "model/bitwidth=4",
+        "model/word-alias-i64",
+        "model/no-ub-in-domain",
+        "model/result-bitpattern-preserved"
+      ],
+      "model": "arith_binop",
+      "runtime_count": 3
+    },
+    {
+      "id": "memory-frame-agree-outside",
+      "opcode": "load/store",
+      "covered_opcodes": [
+        "load",
+        "store"
+      ],
+      "source_ref": "src/maru/source/compiler/emit-llvm.l",
+      "effect": "mem-write",
+      "frame": "AgreesOutsideMem(element)",
+      "relation": "load reads bounded element; store changes only bytes inside element; outside bytes AgreeOutsideMem",
+      "domain": "bounded 32-byte memory, element 1/8, aligned bases 0/8/16, indices 0/1, values 0..3",
+      "assumptions": [
+        "model/mem-bytes=32",
+        "model/element-size=i8=1",
+        "model/element-size=%oop=8",
+        "model/alignment=1",
+        "model/alignment=8",
+        "model/in-bounds-index",
+        "model/no-aliasing-in-domain",
+        "model/agrees-outside-element"
+      ],
+      "model": "mem_frame_outside",
+      "runtime_count": 8989
+    }
+  ]
+}

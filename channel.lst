@@ -9,3 +9,4 @@ src/maru/source/dectree.l
 src/maru/source/veir-ir.l
 src/maru/source/veir-meta.l
 src/maru/source/veir-lang.l
+src/maru/source/peqc.l

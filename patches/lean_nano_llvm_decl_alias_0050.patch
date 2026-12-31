@@ -1,0 +1,36 @@
+--- vendor/lean-nano-llvm-alias-0049/LeanNanoLlvm/Run.lean	2026-12-28 14:34:52.148325714 +0900
++++ vendor/lean-nano-llvm-alias-0050/LeanNanoLlvm/Run.lean	2026-12-28 14:51:05.476049763 +0900
+@@ -193,11 +193,15 @@
+ 
+ /-- Materialize alias names as cloned target definitions so call sites and
+ entry lookup execute the actual target function (v0.0046 local patch). -/
+-private def augmentAliases (pm : AST.Parser.ParsedModule) : AST.TopLevel := Id.run do
++def augmentAliases (pm : AST.Parser.ParsedModule) : AST.TopLevel := Id.run do
+   let defs := pm.topLevel.entities.filterMap fun e =>
+     match e with
+     | AST.TopLevelEntity.definition d => some d
+     | _ => none
++  let decls := pm.topLevel.entities.filterMap fun e =>
++    match e with
++    | AST.TopLevelEntity.declaration d => some d
++    | _ => none
+   let mut extra : List AST.TopLevelEntity := []
+   for (aliasName, _) in pm.aliasRecords do
+     let aliasTy? : Option LlvmType :=
+@@ -214,7 +218,15 @@
+             extra := AST.TopLevelEntity.definition
+               { d with prototype := { d.prototype with name := aliasName } } :: extra
+         | none => pure ()
+-      | none => pure ()
++      | none =>
++        match decls.find? (fun d => d.name == target) with
++        | some d =>
++          match aliasTy? with
++          | some aty =>
++            if aty == d.type then
++              extra := AST.TopLevelEntity.declaration { d with name := aliasName } :: extra
++          | none => pure ()
++        | none => pure ()
+     | none => pure ()
+   return { entities := pm.topLevel.entities ++ extra.reverse }
+ 

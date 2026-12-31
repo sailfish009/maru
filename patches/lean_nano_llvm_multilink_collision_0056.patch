@@ -1,0 +1,104 @@
+--- vendor/lean-nano-llvm-alias-0055/LeanNanoLlvm/Run.lean	2026-12-28 16:33:28.243812492 +0900
++++ vendor/lean-nano-llvm-alias-0056/LeanNanoLlvm/Run.lean	2026-12-28 16:56:48.208145882 +0900
+@@ -24,8 +24,8 @@
+   disableVerify     : Bool := false
+   /-- `--nan-behavior=target-specific`: choose the NaN mode from the module's target triple. -/
+   nanTargetSpecific : Bool := false
+-  /-- Optional second module path linked before alias materialization (v0.0055). -/
+-  link? : Option String := none
++  /-- Linked module paths merged before alias materialization (repeatable, v0.0056). -/
++  links : List String := []
+ 
+ /-- Options without a value. -/
+ private def setFlag (opts : Options) : String → Option Options
+@@ -63,7 +63,7 @@
+       | "nondet" => set .nondet
+       | "target-specific" => set .preferred (targetSpecific := true)
+       | _ => .error s!"invalid --nan-behavior value: {v}"
+-  | "--link" => some (.ok { opts with link? := some v })
++  | "--link" => some (.ok { opts with links := opts.links ++ [v] })
+   | "--undef-behavior" =>
+     some <| match v with
+       | "zero" => .ok { opts with cfg.undefMode := .zero }
+@@ -107,7 +107,7 @@
+   --zero-undef               Enable deterministic-zero `undef` mode
+   --deterministic            Deterministic execution (`undef=0`, `freeze=0`, preferred NaN)
+   --nan-behavior=<mode>      NaN mode: preferred | quieting | unchanged | target-specific | nondet
+-  --link <file>              Link entities/aliases from second .ll module
++  --link <file>              Link entities/aliases from another .ll module (repeatable)
+   --undef-behavior=<mode>    Undef mode: zero | nondet | disabled
+   --max-steps=<N>            Step fuel limit
+   --max-stack-depth=<N>      Call stack depth limit
+@@ -271,6 +271,47 @@
+       | none => pure ()
+   return { entities := pm.topLevel.entities ++ extra.reverse }
+ 
++/-- Merge linked modules sequentially with duplicate-definition and conflicting-alias checks (v0.0056). -/
++private def mergeLinkedModules (paths : List String) (base : AST.Parser.ParsedModule) :
++    IO (Except String AST.Parser.ParsedModule) := do
++  let rec go (ps : List String) (acc : AST.Parser.ParsedModule) :
++      IO (Except String AST.Parser.ParsedModule) := do
++    match ps with
++    | [] => pure (.ok acc)
++    | p :: rest =>
++      let src ← IO.FS.readFile p
++      match Parser.parseLlvmModule src with
++      | .error msg => pure (.error s!"PARSE_ERROR link {p}: {msg}")
++      | .ok lp =>
++        let oldDefs := acc.topLevel.entities.filterMap fun e =>
++          match e with
++          | AST.TopLevelEntity.definition d => some d.prototype.name
++          | _ => none
++        let newDefs := lp.topLevel.entities.filterMap fun e =>
++          match e with
++          | AST.TopLevelEntity.definition d => some d.prototype.name
++          | _ => none
++        match newDefs.find? (fun n => oldDefs.contains n) with
++        | some dup =>
++          pure (.error s!"LINK_ERROR: duplicate definition @{AST.RawId.toString dup}")
++        | none =>
++          let mut aliasErr : Option String := none
++          for (an, atgt) in lp.aliasRecords do
++            match acc.aliasRecords.find? (fun pr => pr.1 == an) with
++            | some (_, prev) =>
++              if prev != atgt then
++                aliasErr := some s!"LINK_ERROR: conflicting alias @{AST.RawId.toString an}"
++            | none => pure ()
++          match aliasErr with
++          | some err => pure (.error err)
++          | none =>
++            let merged : AST.Parser.ParsedModule := { acc with
++              topLevel := { entities := acc.topLevel.entities ++ lp.topLevel.entities }
++              aliasRecords := acc.aliasRecords ++ lp.aliasRecords
++              aliasTypes := acc.aliasTypes ++ lp.aliasTypes }
++            go rest merged
++  go paths base
++
+ /-- `lean-nano-llvm run <args>`. -/
+ def main (args : List String) : IO UInt32 := do
+   let opts ← match parseArgs args with
+@@ -285,19 +326,11 @@
+     | .error msg =>
+       IO.eprintln s!"PARSE_ERROR: {msg}"
+       return 4
+-  let parsed ← match opts.link? with
+-    | none => pure parsed
+-    | some linkPath =>
+-      let lsrc ← IO.FS.readFile linkPath
+-      match Parser.parseLlvmModule lsrc with
+-      | .ok lp =>
+-        pure { parsed with
+-          topLevel := { entities := parsed.topLevel.entities ++ lp.topLevel.entities }
+-          aliasRecords := parsed.aliasRecords ++ lp.aliasRecords
+-          aliasTypes := parsed.aliasTypes ++ lp.aliasTypes }
+-      | .error msg =>
+-        IO.eprintln s!"PARSE_ERROR link: {msg}"
+-        return 4
++  let parsed ← match ← mergeLinkedModules opts.links parsed with
++    | .ok p => pure p
++    | .error msg =>
++      IO.eprintln msg
++      return 4
+   let topLevel := augmentAliases parsed
+   if !opts.disableVerify && hasConflictingPhi topLevel then
+     IO.eprintln "STATIC_ERROR: PHINode should have one entry for each predecessor (input module is broken!)"

@@ -1,0 +1,58 @@
+--- vendor/lean-nano-llvm-alias-0050/LeanNanoLlvm/Run.lean	2026-12-28 14:51:05.476049763 +0900
++++ vendor/lean-nano-llvm-alias-0052/LeanNanoLlvm/Run.lean	2026-12-28 15:36:24.226524605 +0900
+@@ -204,30 +204,35 @@
+     | _ => none
+   let mut extra : List AST.TopLevelEntity := []
+   for (aliasName, _) in pm.aliasRecords do
+-    let aliasTy? : Option LlvmType :=
+-      match pm.aliasTypes.find? (fun (p : RawId × LlvmType) => p.1 == aliasName) with
+-      | some (_, ty) => some ty
+-      | none => none
+-    match resolveAliasChain pm.aliasRecords 8 aliasName with
+-    | some target =>
+-      match defs.find? (fun d => d.prototype.name == target) with
+-      | some d =>
+-        match aliasTy? with
+-        | some aty =>
+-          if aty == d.prototype.type then
+-            extra := AST.TopLevelEntity.definition
+-              { d with prototype := { d.prototype with name := aliasName } } :: extra
+-        | none => pure ()
+-      | none =>
+-        match decls.find? (fun d => d.name == target) with
++    let hasExplicitDef := defs.any fun d => d.prototype.name == aliasName
++    let hasExplicitDecl := decls.any fun d => d.name == aliasName
++    if hasExplicitDef || hasExplicitDecl then
++      pure ()
++    else
++      let aliasTy? : Option LlvmType :=
++        match pm.aliasTypes.find? (fun (p : RawId × LlvmType) => p.1 == aliasName) with
++        | some (_, ty) => some ty
++        | none => none
++      match resolveAliasChain pm.aliasRecords 8 aliasName with
++      | some target =>
++        match defs.find? (fun d => d.prototype.name == target) with
+         | some d =>
+           match aliasTy? with
+           | some aty =>
+-            if aty == d.type then
+-              extra := AST.TopLevelEntity.declaration { d with name := aliasName } :: extra
++            if aty == d.prototype.type then
++              extra := AST.TopLevelEntity.definition
++                { d with prototype := { d.prototype with name := aliasName } } :: extra
+           | none => pure ()
+-        | none => pure ()
+-    | none => pure ()
++        | none =>
++          match decls.find? (fun d => d.name == target) with
++          | some d =>
++            match aliasTy? with
++            | some aty =>
++              if aty == d.type then
++                extra := AST.TopLevelEntity.declaration { d with name := aliasName } :: extra
++            | none => pure ()
++          | none => pure ()
++      | none => pure ()
+   return { entities := pm.topLevel.entities ++ extra.reverse }
+ 
+ /-- `lean-nano-llvm run <args>`. -/

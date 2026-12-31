@@ -1,0 +1,48 @@
+--- vendor/lean-nano-llvm-alias-0066/LeanNanoLlvm/Run.lean
++++ vendor/lean-nano-llvm-alias-0067/LeanNanoLlvm/Run.lean
+@@ -341,6 +341,13 @@
+             return some s!"LINK_ERROR: conflicting declaration @{AST.RawId.toString on}"
+   return none
+ 
++/-- Identical constant globals (type/align/addrSpace/printed initializer) may
++be deduplicated when linking; all other same-name globals are rejected. -/
++private def sameConstGlobal (a b : AST.GlobalVariable) : Bool :=
++  a.isConstant && b.isConstant && a.ty == b.ty && a.align == b.align &&
++  a.addrSpace == b.addrSpace &&
++  (a.initializer.map AST.Exp.print) == (b.initializer.map AST.Exp.print)
++
+ /-- Merge linked modules sequentially with duplicate-definition, signature, and alias checks (v0.0056-0058). -/
+ private def mergeLinkedModules (mode : String) (paths : List String) (base : AST.Parser.ParsedModule) :
+     IO (Except String AST.Parser.ParsedModule) := do
+@@ -406,7 +413,11 @@
+                         match e2 with
+                         | AST.TopLevelEntity.global g2 => g2.name == g.name
+                         | _ => false
+-                      if dup then
++                      let dupIdentical := acc.topLevel.entities.any fun e2 =>
++                        match e2 with
++                        | AST.TopLevelEntity.global g2 => g2.name == g.name && sameConstGlobal g2 g
++                        | _ => false
++                      if dup && !dupIdentical then
+                         globalDupErr := some s!"LINK_ERROR: duplicate global @{AST.RawId.toString g.name}"
+                       else if g.linkage == "internal" || g.linkage == "private" then
+                         globalVisErr := some s!"LINK_ERROR: global @{AST.RawId.toString g.name} is not exported (linkage {g.linkage})"
+@@ -424,8 +435,17 @@
+                       !(acc.aliasTypes.any fun q => q.1 == pr.1)
+                     let newAliasAttrs := lp.aliasLinkageVis.filter fun pr =>
+                       !(acc.aliasLinkageVis.any fun q => q.1 == pr.1)
++                    let newEntities := lp.topLevel.entities.filter fun e =>
++                      match e with
++                      | AST.TopLevelEntity.global g =>
++                        !(acc.topLevel.entities.any fun e2 =>
++                          match e2 with
++                          | AST.TopLevelEntity.global g2 =>
++                              g2.name == g.name && sameConstGlobal g2 g
++                          | _ => false)
++                      | _ => true
+                     let merged : AST.Parser.ParsedModule := { acc with
+-                      topLevel := { entities := acc.topLevel.entities ++ lp.topLevel.entities }
++                      topLevel := { entities := acc.topLevel.entities ++ newEntities }
+                       aliasRecords := acc.aliasRecords ++ newAliasRecs
+                       aliasTypes := acc.aliasTypes ++ newAliasTypes
+                       aliasLinkageVis := acc.aliasLinkageVis ++ newAliasAttrs }

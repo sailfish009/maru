@@ -1,0 +1,55 @@
+--- vendor/lean-nano-llvm-alias-0064/LeanNanoLlvm/Run.lean	2026-12-28 19:50:26.616199292 +0900
++++ vendor/lean-nano-llvm-alias-0065/LeanNanoLlvm/Run.lean	2026-12-28 20:31:04.656690232 +0900
+@@ -397,18 +397,30 @@
+                 match aliasVisErr with
+                 | some err => pure (.error err)
+                 | none =>
+-                  let newAliasRecs := lp.aliasRecords.filter fun pr =>
+-                    !(acc.aliasRecords.any fun q => q.1 == pr.1)
+-                  let newAliasTypes := lp.aliasTypes.filter fun pr =>
+-                    !(acc.aliasTypes.any fun q => q.1 == pr.1)
+-                  let newAliasAttrs := lp.aliasLinkageVis.filter fun pr =>
+-                    !(acc.aliasLinkageVis.any fun q => q.1 == pr.1)
+-                  let merged : AST.Parser.ParsedModule := { acc with
+-                    topLevel := { entities := acc.topLevel.entities ++ lp.topLevel.entities }
+-                    aliasRecords := acc.aliasRecords ++ newAliasRecs
+-                    aliasTypes := acc.aliasTypes ++ newAliasTypes
+-                    aliasLinkageVis := acc.aliasLinkageVis ++ newAliasAttrs }
+-                  go rest merged
++                  let mut globalVisErr : Option String := none
++                  for e in lp.topLevel.entities do
++                    match e with
++                    | AST.TopLevelEntity.global g =>
++                      if g.linkage == "internal" || g.linkage == "private" then
++                        globalVisErr := some s!"LINK_ERROR: global @{AST.RawId.toString g.name} is not exported (linkage {g.linkage})"
++                      else if mode == "shared" && g.visibility == "hidden" then
++                        globalVisErr := some s!"LINK_ERROR: global @{AST.RawId.toString g.name} is not exported (visibility hidden)"
++                    | _ => pure ()
++                  match globalVisErr with
++                  | some err => pure (.error err)
++                  | none =>
++                    let newAliasRecs := lp.aliasRecords.filter fun pr =>
++                      !(acc.aliasRecords.any fun q => q.1 == pr.1)
++                    let newAliasTypes := lp.aliasTypes.filter fun pr =>
++                      !(acc.aliasTypes.any fun q => q.1 == pr.1)
++                    let newAliasAttrs := lp.aliasLinkageVis.filter fun pr =>
++                      !(acc.aliasLinkageVis.any fun q => q.1 == pr.1)
++                    let merged : AST.Parser.ParsedModule := { acc with
++                      topLevel := { entities := acc.topLevel.entities ++ lp.topLevel.entities }
++                      aliasRecords := acc.aliasRecords ++ newAliasRecs
++                      aliasTypes := acc.aliasTypes ++ newAliasTypes
++                      aliasLinkageVis := acc.aliasLinkageVis ++ newAliasAttrs }
++                    go rest merged
+   go paths base
+ 
+ /-- Exported definition names for static/shared visibility mode (v0.0063). -/
+@@ -429,7 +441,8 @@
+     | (a, lk, vis) => exportName mode (AST.RawId.toString a) lk vis
+   let globs := pm.topLevel.entities.filterMap fun e =>
+     match e with
+-    | AST.TopLevelEntity.global g => some (AST.RawId.toString g.name)
++    | AST.TopLevelEntity.global g =>
++      exportName mode (AST.RawId.toString g.name) g.linkage g.visibility
+     | _ => none
+   let fmt (xs : List String) := if xs.isEmpty then "-" else String.intercalate "," xs
+   s!"EXPORTS defs={fmt defs} aliases={fmt aliases} globals={fmt globs}"

@@ -1,0 +1,110 @@
+--- vendor/lean-nano-llvm-alias-0058/LeanNanoLlvm/AST/AST.lean	2026-12-25 17:35:41.197911363 +0900
++++ vendor/lean-nano-llvm-alias-0059/LeanNanoLlvm/AST/AST.lean	2026-12-28 17:54:12.227075403 +0900
+@@ -528,6 +528,10 @@
+   denormalMode : Option DenormalMode := none
+   /-- Calling convention (`""` is the default `ccc`). -/
+   callingConv  : String := ""
++  /-- Linkage keyword recorded by parser (v0.0059, default external). -/
++  linkage      : String := "external"
++  /-- Visibility keyword recorded by parser (v0.0059, default default). -/
++  visibility   : String := "default"
+   /-- `denormal_fpenv(float: ...)`: the mode of 32-bit `float` (and vectors of it) only. -/
+   denormalModeF32 : Option DenormalMode := none
+   /-- The `personality` function of a definition: a constant use of it, which takes its address
+--- vendor/lean-nano-llvm-alias-0058/LeanNanoLlvm/AST/Parser/Module.lean	2026-12-28 14:04:00.990846074 +0900
++++ vendor/lean-nano-llvm-alias-0059/LeanNanoLlvm/AST/Parser/Module.lean	2026-12-28 17:56:22.641058874 +0900
+@@ -152,14 +152,42 @@
+   modify fun st => { st with fnNoWrites := noWrites }
+   return (isNoRet, isNoBuiltin, denorm?, denormF32?, personality?, vscale?)
+ 
++/-- Capture linkage/visibility keywords while skipping other linkage tokens (v0.0059). -/
++private def takeLinkageVis : ParseM (String × String) := do
++  let mut linkage := "external"
++  let mut visibility := "default"
++  let mut guard := 16
++  while guard > 0 do
++    guard := guard - 1
++    match ← peek with
++    | .ident "private" | .ident "internal" | .ident "available_externally"
++    | .ident "linkonce" | .ident "weak" | .ident "common" | .ident "appending"
++    | .ident "extern_weak" | .ident "linkonce_odr" | .ident "weak_odr"
++    | .ident "external" =>
++      match ← bump with
++      | .ident s => linkage := s
++      | _ => pure ()
++    | .ident "default" | .ident "hidden" | .ident "protected" =>
++      match ← bump with
++      | .ident s => visibility := s
++      | _ => pure ()
++    | .ident "dso_local" | .ident "dso_preemptable" | .ident "unnamed_addr"
++    | .ident "local_unnamed_addr" | .ident "thread_local"
++    | .ident "externally_initialized" =>
++      let _ ← bump
++    | _ => guard := 0
++  return (linkage, visibility)
++
+ /-- Parse a `declare` or `define` header returning `(Declaration, paramNames)`. -/
+ private def parseFnHeader (fuel : Nat) : ParseM (Declaration × List LocalId) := do
+   -- per function, as LLVM numbers values: the void-instruction ids of a function do not depend
+   -- on the functions before it
+   modify fun st => { st with sawScalable := false, nextVoid := 0 }
+-  skipLinkageAndCC
++  let (link1, vis1) ← takeLinkageVis
+   let cc ← parseCallingConv
+-  skipLinkageAndCC
++  let (link2, vis2) ← takeLinkageVis
++  let linkage := if link2 != "external" then link2 else link1
++  let visibility := if vis2 != "default" then vis2 else vis1
+   let retAttrs ← parseValueAttrs fuel
+   let retTy ← parseRetType fuel
+   let fnName ← parseRawGlobalId "function name"
+@@ -205,6 +233,8 @@
+     denormalMode := denorm?
+     denormalModeF32 := denormF32?
+     callingConv := cc
++    linkage := linkage
++    visibility := visibility
+     personality? := personality?
+     vscaleRange? := vscale?
+     hasScalable := (← get).sawScalable
+--- vendor/lean-nano-llvm-alias-0058/LeanNanoLlvm/Run.lean	2026-12-28 17:35:42.237772456 +0900
++++ vendor/lean-nano-llvm-alias-0059/LeanNanoLlvm/Run.lean	2026-12-28 17:54:12.228219804 +0900
+@@ -273,21 +273,31 @@
+ 
+ /-- Link-time declaration/definition signature compatibility policy (v0.0058). -/
+ private def checkLinkSignatures (acc lp : AST.Parser.ParsedModule) : Option String := Id.run do
+-  let entriesOf (entities : List AST.TopLevelEntity) : List (RawId × LlvmType × Bool) :=
++  let entriesOf (entities : List AST.TopLevelEntity) : List (RawId × LlvmType × Bool × String) :=
+     entities.filterMap fun e =>
+       match e with
+-      | AST.TopLevelEntity.declaration d => some (d.name, d.type, false)
+-      | AST.TopLevelEntity.definition d => some (d.prototype.name, d.prototype.type, true)
++      | AST.TopLevelEntity.declaration d => some (d.name, d.type, false, d.linkage)
++      | AST.TopLevelEntity.definition d => some (d.prototype.name, d.prototype.type, true, d.prototype.linkage)
+       | _ => none
++  let isHidden (l : String) : Bool := l == "internal" || l == "private"
+   let oldEntries := entriesOf acc.topLevel.entities
+   let newEntries := entriesOf lp.topLevel.entities
+-  for (on, ot, odef) in oldEntries do
+-    for (nn, nt, ndef) in newEntries do
++  for (on, ot, odef, olink) in oldEntries do
++    for (nn, nt, ndef, nlink) in newEntries do
+       if on == nn then
+         if odef && ndef then
+-          return some s!"LINK_ERROR: duplicate definition @{AST.RawId.toString on}"
++          if isHidden olink then
++            return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (linkage {olink})"
++          else if isHidden nlink then
++            return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (linkage {nlink})"
++          else
++            return some s!"LINK_ERROR: duplicate definition @{AST.RawId.toString on}"
+         else if odef != ndef then
+-          if ot != nt then
++          if odef && isHidden olink then
++            return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (linkage {olink})"
++          else if ndef && isHidden nlink then
++            return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (linkage {nlink})"
++          else if ot != nt then
+             return some s!"LINK_ERROR: definition/declaration signature mismatch @{AST.RawId.toString on}"
+         else
+           if ot != nt then

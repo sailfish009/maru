@@ -1,0 +1,106 @@
+--- vendor/lean-nano-llvm-alias-0054/LeanNanoLlvm/Run.lean	2026-12-28 16:17:15.658502248 +0900
++++ vendor/lean-nano-llvm-alias-0055/LeanNanoLlvm/Run.lean	2026-12-28 16:33:28.243812492 +0900
+@@ -24,6 +24,8 @@
+   disableVerify     : Bool := false
+   /-- `--nan-behavior=target-specific`: choose the NaN mode from the module's target triple. -/
+   nanTargetSpecific : Bool := false
++  /-- Optional second module path linked before alias materialization (v0.0055). -/
++  link? : Option String := none
+ 
+ /-- Options without a value. -/
+ private def setFlag (opts : Options) : String → Option Options
+@@ -61,6 +63,7 @@
+       | "nondet" => set .nondet
+       | "target-specific" => set .preferred (targetSpecific := true)
+       | _ => .error s!"invalid --nan-behavior value: {v}"
++  | "--link" => some (.ok { opts with link? := some v })
+   | "--undef-behavior" =>
+     some <| match v with
+       | "zero" => .ok { opts with cfg.undefMode := .zero }
+@@ -104,6 +107,7 @@
+   --zero-undef               Enable deterministic-zero `undef` mode
+   --deterministic            Deterministic execution (`undef=0`, `freeze=0`, preferred NaN)
+   --nan-behavior=<mode>      NaN mode: preferred | quieting | unchanged | target-specific | nondet
++  --link <file>              Link entities/aliases from second .ll module
+   --undef-behavior=<mode>    Undef mode: zero | nondet | disabled
+   --max-steps=<N>            Step fuel limit
+   --max-stack-depth=<N>      Call stack depth limit
+@@ -186,33 +190,31 @@
+ /-- Build a forwarding definition for a declaration alias (v0.0053 local patch). -/
+ private def mkForwardDef (aliasName target : RawId) (d : Declaration) : Option Definition :=
+   match d.type with
+-  | .function retT argTys isVarArg =>
+-    if isVarArg then none
+-    else
+-      let argsIds : List LocalId :=
+-        (List.range argTys.length).map fun i => RawId.name s!"alias_arg{i}"
+-      let callArgs : List (LlvmType × Exp × List ValueAttr) :=
+-        (argTys.zip argsIds).map fun p =>
+-          (p.1, Exp.identifier (.local_id p.2), ([] : List ValueAttr))
+-      let callInst : Instruction :=
+-        Instruction.call retT {} (Exp.identifier (.global_id target)) callArgs [] [] false
+-          { fnTy? := some d.type }
+-      let proto : Declaration := { name := aliasName, type := d.type }
+-      match retT with
+-      | .void =>
+-        let blk : Block := {
+-          id := RawId.name "entry"
+-          code := [(InstructionId.void 0, callInst)]
+-          terminator := (InstructionId.void 1, Terminator.retVoid) }
+-        some { prototype := proto, args := argsIds, blocks := [blk] }
+-      | .ret ty =>
+-        let retLocal : LocalId := RawId.name "alias_ret"
+-        let blk : Block := {
+-          id := RawId.name "entry"
+-          code := [(InstructionId.id retLocal, callInst)]
+-          terminator := (InstructionId.void 0,
+-            Terminator.ret (ty, Exp.identifier (.local_id retLocal))) }
+-        some { prototype := proto, args := argsIds, blocks := [blk] }
++  | .function retT argTys _isVarArg =>
++    let argsIds : List LocalId :=
++      (List.range argTys.length).map fun i => RawId.name s!"alias_arg{i}"
++    let callArgs : List (LlvmType × Exp × List ValueAttr) :=
++      (argTys.zip argsIds).map fun p =>
++        (p.1, Exp.identifier (.local_id p.2), ([] : List ValueAttr))
++    let callInst : Instruction :=
++      Instruction.call retT {} (Exp.identifier (.global_id target)) callArgs [] [] false
++        { fnTy? := some d.type }
++    let proto : Declaration := { name := aliasName, type := d.type }
++    match retT with
++    | .void =>
++      let blk : Block := {
++        id := RawId.name "entry"
++        code := [(InstructionId.void 0, callInst)]
++        terminator := (InstructionId.void 1, Terminator.retVoid) }
++      some { prototype := proto, args := argsIds, blocks := [blk] }
++    | .ret ty =>
++      let retLocal : LocalId := RawId.name "alias_ret"
++      let blk : Block := {
++        id := RawId.name "entry"
++        code := [(InstructionId.id retLocal, callInst)]
++        terminator := (InstructionId.void 0,
++          Terminator.ret (ty, Exp.identifier (.local_id retLocal))) }
++      some { prototype := proto, args := argsIds, blocks := [blk] }
+   | _ => none
+ 
+ /-- Resolve an alias chain to its final target id (fuel-bounded). -/
+@@ -283,6 +285,19 @@
+     | .error msg =>
+       IO.eprintln s!"PARSE_ERROR: {msg}"
+       return 4
++  let parsed ← match opts.link? with
++    | none => pure parsed
++    | some linkPath =>
++      let lsrc ← IO.FS.readFile linkPath
++      match Parser.parseLlvmModule lsrc with
++      | .ok lp =>
++        pure { parsed with
++          topLevel := { entities := parsed.topLevel.entities ++ lp.topLevel.entities }
++          aliasRecords := parsed.aliasRecords ++ lp.aliasRecords
++          aliasTypes := parsed.aliasTypes ++ lp.aliasTypes }
++      | .error msg =>
++        IO.eprintln s!"PARSE_ERROR link: {msg}"
++        return 4
+   let topLevel := augmentAliases parsed
+   if !opts.disableVerify && hasConflictingPhi topLevel then
+     IO.eprintln "STATIC_ERROR: PHINode should have one entry for each predecessor (input module is broken!)"

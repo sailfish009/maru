@@ -1,0 +1,124 @@
+--- /research/lean-nano-llvm/LeanNanoLlvm/AST/Parser/Module.lean	2026-12-25 17:35:41.198314133 +0900
++++ vendor/lean-nano-llvm/LeanNanoLlvm/AST/Parser/Module.lean	2026-12-28 11:57:58.569104886 +0900
+@@ -221,6 +221,8 @@
+   tokens     : Array Tok := #[]
+   /-- Per-function source map (token ranges and line numbers of instructions). -/
+   fnSrcs     : Array FnSrc := #[]
++  /-- Alias records `(alias, aliasee)` accepted by parser (Maru v0.0044 local patch). -/
++  aliasRecords : List (RawId × RawId) := []
+ deriving Repr
+ 
+ /-- Pre-scan `!N = !{ i32 lo, i32 hi }` metadata nodes so `load ... !range !N` resolves cleanly. -/
+@@ -409,6 +411,7 @@
+   }
+   let run : ParseM ParsedModule := do
+     let mut entities : List TopLevelEntity := []
++    let mut aliases : List (RawId × RawId) := []
+     let mut dl : DataLayout := .default64LE
+     let mut guard := fuel
+     while (← peek) != .eof && guard > 0 do
+@@ -484,42 +487,59 @@
+         let _ ← bump
+         expect .eq "global"
+         skipLinkageAndCC
+-        let mut addrSpace : Nat := 0
+-        if ← tryEatIdent "addrspace" then
+-          expect .lparen "global addrspace"
+-          addrSpace ← parseNatTok "global addrspace"
+-          expect .rparen "global addrspace"
+-        let isConst ←
+-          match ← bump with
+-          | .ident "constant" => pure true
+-          | .ident "global" => pure false
+-          | t => throw s!"parse error: expected 'global' or 'constant', got {repr t}"
+-        let ty ← parseType fuel
+-        let initExp? ←
+-          match (← peek), (← peekAt 1) with
+-          | .comma, _ | .eof, _ | .ident "define", _ | .ident "declare", _
+-          | .ident "attributes", _ | .metaId _, _
+-          | .globalId _, .eq | .localId _, .eq => pure none
+-          | _, _ => pure (some (← parseExp fuel))
+-        let mut align? : Option Nat := none
+-        let mut g2 := 8
+-        while (← tryEat .comma) && g2 > 0 do
+-          g2 := g2 - 1
+-          match ← peek with
+-          | .ident "align" =>
+-            let _ ← bump
+-            align? := some (← parseNatTok "global align")
+-          | .ident "section" | .ident "comdat" =>
+-            let _ ← bump; let _ ← bump
+-          | _ => g2 := 0
+-        entities := .global {
+-          name := gName
+-          ty := ty
+-          isConstant := isConst
+-          initializer := initExp?
+-          align := align?
+-          addrSpace := addrSpace
+-        } :: entities
++        if ← tryEatIdent "alias" then
++          -- v0.0044 local vendor patch: accept alias record; scan to aliasee GlobalId
++          let mut target? : Option RawId := none
++          let mut depth : Nat := 0
++          let mut gA := fuel
++          while target?.isNone && gA > 0 do
++            gA := gA - 1
++            match ← bump with
++            | .globalId tgt => target? := some tgt
++            | .lparen | .lbrack | .lbrace => depth := depth + 1
++            | .rparen | .rbrack | .rbrace => depth := if depth > 0 then depth - 1 else 0
++            | .eof => gA := 0
++            | _ => pure ()
++          match target? with
++          | some tgt => aliases := (gName, tgt) :: aliases
++          | none => throw "parse error: alias record missing target"
++        else
++          let mut addrSpace : Nat := 0
++          if ← tryEatIdent "addrspace" then
++            expect .lparen "global addrspace"
++            addrSpace ← parseNatTok "global addrspace"
++            expect .rparen "global addrspace"
++          let isConst ←
++            match ← bump with
++            | .ident "constant" => pure true
++            | .ident "global" => pure false
++            | t => throw s!"parse error: expected 'global' or 'constant', got {repr t}"
++          let ty ← parseType fuel
++          let initExp? ←
++            match (← peek), (← peekAt 1) with
++            | .comma, _ | .eof, _ | .ident "define", _ | .ident "declare", _
++            | .ident "attributes", _ | .metaId _, _
++            | .globalId _, .eq | .localId _, .eq => pure none
++            | _, _ => pure (some (← parseExp fuel))
++          let mut align? : Option Nat := none
++          let mut g2 := 8
++          while (← tryEat .comma) && g2 > 0 do
++            g2 := g2 - 1
++            match ← peek with
++            | .ident "align" =>
++              let _ ← bump
++              align? := some (← parseNatTok "global align")
++            | .ident "section" | .ident "comdat" =>
++              let _ ← bump; let _ ← bump
++            | _ => g2 := 0
++          entities := .global {
++            name := gName
++            ty := ty
++            isConstant := isConst
++            initializer := initExp?
++            align := align?
++            addrSpace := addrSpace
++          } :: entities
+       | .ident "declare" =>
+         let _ ← bump
+         let (decl, _) ← parseFnHeader fuel
+@@ -557,7 +577,7 @@
+           curSrc := #[] }
+         entities := .definition defn :: entities
+       | tok => throw s!"parse error: unexpected top-level token {repr tok}"
+-    return { topLevel := { entities := entities.reverse }, dataLayout := dl }
++    return { topLevel := { entities := entities.reverse }, dataLayout := dl, aliasRecords := aliases.reverse }
+   match run.run initSt with
+   | .ok (res, st) => .ok { res with tokens := toks, fnSrcs := st.fnSrcs }
+   | .error msg => .error msg

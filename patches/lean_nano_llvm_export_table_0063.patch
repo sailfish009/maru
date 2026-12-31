@@ -1,0 +1,57 @@
+--- vendor/lean-nano-llvm-alias-0062/LeanNanoLlvm/Run.lean	2026-12-28 18:59:27.246822273 +0900
++++ vendor/lean-nano-llvm-alias-0063/LeanNanoLlvm/Run.lean	2026-12-28 19:22:10.247341042 +0900
+@@ -28,6 +28,8 @@
+   links : List String := []
+   /-- Link visibility mode: static (default) or shared (v0.0060). -/
+   linkVisibility : String := "static"
++  /-- Print exported symbol table and exit (v0.0063). -/
++  exports : Bool := false
+ 
+ /-- Options without a value. -/
+ private def setFlag (opts : Options) : String → Option Options
+@@ -38,6 +40,7 @@
+   | "--fuse-fmuladd" => some { opts with cfg.fuseFMulAdd := true }
+   | "--deterministic" =>
+     some { opts with cfg.undefMode := .zero, cfg.freezeMode := .zero, cfg.nanMode := .preferred }
++  | "--exports" => some { opts with exports := true }
+   | _ => none
+ 
+ private def natValue (name v : String) : Except String Nat :=
+@@ -116,6 +119,7 @@
+   --nan-behavior=<mode>      NaN mode: preferred | quieting | unchanged | target-specific | nondet
+   --link <file>              Link entities/aliases from another .ll module (repeatable)
+   --link-visibility=<mode>   Link visibility policy: static (default) | shared
++  --exports                  Print exported symbol table and exit
+   --undef-behavior=<mode>    Undef mode: zero | nondet | disabled
+   --max-steps=<N>            Step fuel limit
+   --max-stack-depth=<N>      Call stack depth limit
+@@ -407,6 +411,18 @@
+                   go rest merged
+   go paths base
+ 
++/-- Exported definition names for static/shared visibility mode (v0.0063). -/
++private def exportedSymbols (mode : String) (top : AST.TopLevel) : List String :=
++  top.entities.filterMap fun e =>
++    match e with
++    | AST.TopLevelEntity.definition d =>
++      let lk := d.prototype.linkage
++      let vis := d.prototype.visibility
++      if lk == "internal" || lk == "private" then none
++      else if mode == "shared" && (vis == "hidden" || vis == "protected") then none
++      else some (AST.RawId.toString d.prototype.name)
++    | _ => none
++
+ /-- `lean-nano-llvm run <args>`. -/
+ def main (args : List String) : IO UInt32 := do
+   let opts ← match parseArgs args with
+@@ -426,6 +442,10 @@
+     | .error msg =>
+       IO.eprintln msg
+       return 4
++  if opts.exports then
++    let names := exportedSymbols opts.linkVisibility parsed.topLevel
++    IO.println s!"EXPORTS {String.intercalate "," names}"
++    return 0
+   let topLevel := augmentAliases parsed
+   if !opts.disableVerify && hasConflictingPhi topLevel then
+     IO.eprintln "STATIC_ERROR: PHINode should have one entry for each predecessor (input module is broken!)"

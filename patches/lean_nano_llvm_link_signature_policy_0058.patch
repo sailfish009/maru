@@ -1,0 +1,96 @@
+--- vendor/lean-nano-llvm-alias-0057/LeanNanoLlvm/Run.lean	2026-12-28 17:18:49.847576768 +0900
++++ vendor/lean-nano-llvm-alias-0058/LeanNanoLlvm/Run.lean	2026-12-28 17:35:42.237772456 +0900
+@@ -271,7 +271,30 @@
+       | none => pure ()
+   return { entities := pm.topLevel.entities ++ extra.reverse }
+ 
+-/-- Merge linked modules sequentially with duplicate-definition and conflicting-alias checks (v0.0056). -/
++/-- Link-time declaration/definition signature compatibility policy (v0.0058). -/
++private def checkLinkSignatures (acc lp : AST.Parser.ParsedModule) : Option String := Id.run do
++  let entriesOf (entities : List AST.TopLevelEntity) : List (RawId × LlvmType × Bool) :=
++    entities.filterMap fun e =>
++      match e with
++      | AST.TopLevelEntity.declaration d => some (d.name, d.type, false)
++      | AST.TopLevelEntity.definition d => some (d.prototype.name, d.prototype.type, true)
++      | _ => none
++  let oldEntries := entriesOf acc.topLevel.entities
++  let newEntries := entriesOf lp.topLevel.entities
++  for (on, ot, odef) in oldEntries do
++    for (nn, nt, ndef) in newEntries do
++      if on == nn then
++        if odef && ndef then
++          return some s!"LINK_ERROR: duplicate definition @{AST.RawId.toString on}"
++        else if odef != ndef then
++          if ot != nt then
++            return some s!"LINK_ERROR: definition/declaration signature mismatch @{AST.RawId.toString on}"
++        else
++          if ot != nt then
++            return some s!"LINK_ERROR: conflicting declaration @{AST.RawId.toString on}"
++  return none
++
++/-- Merge linked modules sequentially with duplicate-definition, signature, and alias checks (v0.0056-0058). -/
+ private def mergeLinkedModules (paths : List String) (base : AST.Parser.ParsedModule) :
+     IO (Except String AST.Parser.ParsedModule) := do
+   let rec go (ps : List String) (acc : AST.Parser.ParsedModule) :
+@@ -295,35 +318,38 @@
+         | some dup =>
+           pure (.error s!"LINK_ERROR: duplicate definition @{AST.RawId.toString dup}")
+         | none =>
+-          let mut aliasErr : Option String := none
+-          for (an, atgt) in lp.aliasRecords do
+-            match acc.aliasRecords.find? (fun pr => pr.1 == an) with
+-            | some (_, prev) =>
+-              if prev != atgt then
+-                aliasErr := some s!"LINK_ERROR: conflicting alias @{AST.RawId.toString an}"
+-            | none => pure ()
+-          match aliasErr with
++          match checkLinkSignatures acc lp with
+           | some err => pure (.error err)
+           | none =>
+-            let mut aliasTypeErr : Option String := none
+-            for (an, aty) in lp.aliasTypes do
+-              match acc.aliasTypes.find? (fun pr => pr.1 == an) with
++            let mut aliasErr : Option String := none
++            for (an, atgt) in lp.aliasRecords do
++              match acc.aliasRecords.find? (fun pr => pr.1 == an) with
+               | some (_, prev) =>
+-                if prev != aty then
+-                  aliasTypeErr := some s!"LINK_ERROR: conflicting alias type @{AST.RawId.toString an}"
++                if prev != atgt then
++                  aliasErr := some s!"LINK_ERROR: conflicting alias @{AST.RawId.toString an}"
+               | none => pure ()
+-            match aliasTypeErr with
++            match aliasErr with
+             | some err => pure (.error err)
+             | none =>
+-              let newAliasRecs := lp.aliasRecords.filter fun pr =>
+-                !(acc.aliasRecords.any fun q => q.1 == pr.1)
+-              let newAliasTypes := lp.aliasTypes.filter fun pr =>
+-                !(acc.aliasTypes.any fun q => q.1 == pr.1)
+-              let merged : AST.Parser.ParsedModule := { acc with
+-                topLevel := { entities := acc.topLevel.entities ++ lp.topLevel.entities }
+-                aliasRecords := acc.aliasRecords ++ newAliasRecs
+-                aliasTypes := acc.aliasTypes ++ newAliasTypes }
+-              go rest merged
++              let mut aliasTypeErr : Option String := none
++              for (an, aty) in lp.aliasTypes do
++                match acc.aliasTypes.find? (fun pr => pr.1 == an) with
++                | some (_, prev) =>
++                  if prev != aty then
++                    aliasTypeErr := some s!"LINK_ERROR: conflicting alias type @{AST.RawId.toString an}"
++                | none => pure ()
++              match aliasTypeErr with
++              | some err => pure (.error err)
++              | none =>
++                let newAliasRecs := lp.aliasRecords.filter fun pr =>
++                  !(acc.aliasRecords.any fun q => q.1 == pr.1)
++                let newAliasTypes := lp.aliasTypes.filter fun pr =>
++                  !(acc.aliasTypes.any fun q => q.1 == pr.1)
++                let merged : AST.Parser.ParsedModule := { acc with
++                  topLevel := { entities := acc.topLevel.entities ++ lp.topLevel.entities }
++                  aliasRecords := acc.aliasRecords ++ newAliasRecs
++                  aliasTypes := acc.aliasTypes ++ newAliasTypes }
++                go rest merged
+   go paths base
+ 
+ /-- `lean-nano-llvm run <args>`. -/

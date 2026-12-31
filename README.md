@@ -1,169 +1,224 @@
-# maru v0.0034
+# Maru v0.0071 / v0.0072 - native Lisp compiler, runtime, and verification stack
 
-Standalone Maru Lisp language, compiler, and runtime implementation with a
-self-hosted LLVM-IR compiler image, freestanding runtime/C shims, Q16
-packed kernels, and a native VeIR-compatible IR/metaprogramming/language
-stack. The DLM logical kernel and agent live in a separate tree.
+Maru is a standalone Lisp language, compiler, and runtime implementation with a
+self-hosted LLVM-IR compiler image, freestanding runtime/C shims, Q16 packed
+kernels, a native VeIR-compatible IR/metaprogramming/language stack, and a
+Lean-checked semantic refinement track. The DLM logical kernel and agent live
+in a separate tree.
 
-## Latest state (v0.0034)
+- Current working tree: `/research/maru_v0.0072`
+- Base release tree: `/research/BACKUP/maru_v0.0071`
+- Native runtime used by the current DLM bridge tests:
+  `/research/BACKUP/maru_v0.0034/runtime/maru-socket`
+- Vendored Lean runner tree: `vendor -> /research/BACKUP/maru_v0.0071/vendor`
+  (symlink shared by v0.0071/v0.0072; no 9GB vendor duplication)
+- License and upstream lock: `LICENSE`, `LICENSE.maru`, `maru.lock`
 
-### VeIR Language Dialect v0 (`veir-lang.l`)
+This README is shared by the v0.0071/v0.0072 base line. Both trees contain the
+same documentation text so the historical v0.0071-to-v0.0072 base-file
+comparison remains exact while the current v0.0072 state is described here.
 
-- `src/maru/source/veir-lang.l` is loaded after `veir-meta.l` in
-  `channel.lst` and linked into the compiler-image build.
-- `define-lang-op` registry: `ln.frame`, `ln.parse`, `ln.bind`, `ln.check`,
-  `ln.slot-write`, `ln.slot-read`, `ln.emit`, `ln.retract`.
-- Deterministic token to typed semantic frame parsing (`ln-words`,
-  `ln-parse-tokens`): intent, actor, verb, object, time, negation, bindings.
-- Total frame verifier (`ln-check-frame`) with explicit rejection reasons:
-  `bad_arity`, `bad_id`, `bad_intent`, `bad_actor`, `bad_verb`,
-  `bad_object`, `bad_time`, `bad_neg`, `bad_binding`.
-- Certified lowering (`ln-cert`, `ln-verify-cert`, `ln-emit`) to action
-  strings or abstain; tampered certificates return `cert-error|field_mismatch`.
-- Flat slot memory with latest-wins overwrite and retraction:
-  `ln-slot-put`, `ln-slot-read`, `ln-slot-retract`.
-- Gate `G-MARU-VEIR-LANG-0034`: **38/38 PASS**, suite
-  `V0034-MARU-LANG-ALL-PASS`, manifest
-  `5e66c155435e468fca89903087a91766a57d01cc3a54cf3059aaaf6d93d3ce5a`.
-  Runtime rebuild and self-host fixed point generation 2 PASS
-  (`out/selfhost_0034.log`). Details: `docs/release-0034.md`.
+## Current state (v0.0072)
 
-### VeIR metaprogramming hardening (v0.0030-v0.0033, retained)
+### Native Lisp reflection of per-type 512-d S1 decomposition
 
-- **v0.0033**: rewrite fuel/cycle guard (`vm-rewrite-functions-fuel`),
-  typed rewrite certificates (`vm-id-type`, `vm-fn-has-const-typed`,
-  `bad_type_cert`), and core-verifier enforcement in
-  `vm-cert-rewrite-fold`/`vm-cert-verify-all`. Gate
-  `G-MARU-VEIR-META-0033` **40/40 PASS**, self-host gen2 PASS.
-- **v0.0032**: compiler-image linkage for `veir-meta.l`; trusted immutable
-  rule table (`vm-trusted-rule-kind`, including `sub-zero -> rhs_zero`);
-  trusted-only rewrite matching; meta text parser
-  (`vm-parse-text/file` for registered unary ops); fresh SSA allocator
-  (`vm-fresh`); rule validation/duplicate rejection; builder branch
-  helpers; FNV IR fingerprint and transactional pass pipeline
-  (`vm-run-pass-tx`, `vm-run-pipeline-tx`). Gate
-  `G-MARU-VEIR-META-0032` **49/49 PASS**; DLM `dlm_v0.0829` linked to
-  `maru_v0.0032` and passed its 26/26 gate.
-- **v0.0031**: declarative rewrite-rule registry (`define-veir-rule`,
-  `add-zero`, `mul-one`, `mul-zero`, `sub-self`), SSA rewrite pass,
-  certified rewrite/branch fold (`vm-cert-rewrite-fold`,
-  `vm-verify-cert`), and tamper rejection. Gate
-  `G-MARU-VEIR-META-0031` **31/31 PASS**.
-- **v0.0030**: optional runtime library `src/maru/source/veir-meta.l`:
-  `define-veir-op` registry and builder lowering (`meta.inc`,
-  `meta.double`, ...), pass registry/pipeline, basic certified fold.
-  Gate `G-MARU-VEIR-META-0030` **28/28 PASS**.
+`v0.0072` copies all non-vendor/non-out files from `v0.0071` and adds:
 
-### Native VeIR core (`veir-ir.l`, v0.0028-v0.0029)
+- `src/maru/source/s1_decomp_0007.l` - native Lisp verification/query module.
+- `tools/s1_decomp_0007.sh` - shell-only Python-free runner; loads the frozen
+  runtime and DLM v0.0902 channel plus the new Lisp module.
+- `docs/release-0072.md` - release note.
 
-- Self-contained scalar SSA IR core with module/function/block/operation
-  records, MLIR-like parser/printer, verifier (terminators,
-  use-before-def/dominance, types, branch arity), fuel-indexed interpreter
-  with `ub|div0`/`fuel`, and fold pass.
-- Public API: `veir-parse-file`, `veir-parse-text`, `veir-verify`,
-  `veir-run`, `veir-fold`, `veir-print-text`, `veir-print-file`,
-  `veir-status`, `veir-reset`.
-- v0.0029 audit fixes: i1 zero false, strict parse token/constant syntax
-  and retained parse errors, missing-brace/nested-func errors,
-  block-count dominator convergence (`dominator_no_converge`), duplicate
-  function rejection. Gate `G-MARU-VEIR-IR-CORE-0029` **20/20 PASS**;
-  self-host gen2 PASS.
-- Core `src/maru/source/veir-ir.l` remains byte-identical to v0.0029
-  through v0.0034 (checked by gates).
+The module verifies the 216-row `decomp_v0.0006` Q16 structural decomposition
+table (`204` vector rows and `12` matrix rows) and exposes:
 
-### Retained core capabilities
+- `:s1dcverify <table> <expected_table_sha> <model_sha> <config_sha>` -
+  checks table SHA, model/config/source bindings, uniqueness, positive scalar
+  range, reconstruction/identity integer invariants.
+- `:s1dcload <table>` - loads the verified metadata table.
+- `:s1dcquery <item_id>` - returns the structured row and scalar metadata.
 
-- Self-hosted LLVM-IR compiler (`source/compiler/emit-llvm.l`) and
-  seed-based bootstrap; freestanding runtime, C shims, BearSSL/TLS subset.
-- Packed arenas, bitset/open-address hash, Undo Trail, nondeterministic
-  choice/search (`nondet.l`), checkpoints, decision-tree dispatch.
-- Q16 tensor kernels (`matvec`, `linear-bwd`, `topk`, `softmax`,
-  `layernorm`, `adam-step!`, `sign-step!`), attention/batch kernels.
-- Arc surface, ADT/pattern/patc, brevity forms, signature forms.
-- B1-B8 compiler lowering optimizations retained from v0.0020-v0.0027.
+Observed results from `/research/decomp_v0.0007`:
+
+- Gate `G-DECOMP-V0007-MARU`: **21/21 PASS**; suite
+  `DECOMP-V0007-ALL-PASS`.
+- Verify output: `s1dcverify ok|n=216|unique=216|bad=0|identities_ok=216|`
+  `scalar_min=62|scalar_max=7633|vector_rows=204|matrix_rows=12|`
+  `table_match=1`.
+- All 216 native `:s1dcquery` results match the independent host oracle.
+- Wrong table SHA, tampered identity row, and wrong model hash are rejected.
+- Deterministic native replay is identical; the old v0.0006 regression passes.
+- Table SHA: `e6dc590409a8df33d4334d413e8a1ea8af9664e13ab6e005856c61820580c625`.
+
+Honest limits: the table stores decomposition metadata, Q16 l2sq/identity
+invariants, scalar weights, and SHA bindings. It does not contain raw float
+vectors. Native Maru verifies integer identities and bindings, not float32
+SVD reconstruction quality or semantic weight meaning. Host Python is
+orchestration only; the native path is the shell wrapper.
+
+## Retained DLM bridge and Lean verification work (v0.0068-v0.0071)
+
+- **v0.0071**: event-sourced atomstore hash-chain replay to native DLM query
+  bridge with tamper detection. Four canonical events `(promote alpha, promote
+  beta, promote gamma, retract beta)` replay to active `{alpha, gamma}` and
+  retracted `{beta}`; tampering event 2 is rejected as `event_hash_at_2`.
+  Two native DLM sessions (original ops and active projection) match the
+  independent oracle. Gate `G-MARU-DLM-EVENT-REPLAY-0071`, suite
+  `V0071-MARU-DLM-EVENT-REPLAY-ALL-PASS`; details `docs/release-0071.md`.
+- **v0.0070**: native DLM deliberation frame retraction and `atomssync` trace
+  with independent oracle; gate `G-MARU-DLM-RETRACT-TRACE-0070`; details
+  `docs/release-0070.md`.
+- **v0.0069**: native DLM atom assertion/query/`avalues` trace over the frozen
+  runtime; gate `G-MARU-DLM-ATOM-TRACE-0069`; details `docs/release-0069.md`.
+- **v0.0068**: native Maru runtime vs Lean verified-interpreter parity for
+  actual list-mutation primitives `set-car`/`set-cdr` on printed observables;
+  gate `G-MARU-DLM-PRIMITIVE-PARITY-0068`; details `docs/release-0068.md`.
+- **v0.0067**: initializer-aware constant global dedup/conflict policy and
+  `CallerStoreView` memory-frame theorem for DLM proof-store caller visibility;
+  gate `G-MARU-LEAN-INIT-CONST-DEDUP-0067`; details `docs/release-0067.md`.
+- **v0.0060-v0.0066**: shared/static link visibility policy, declaration and
+  alias export checks, protected preemption/export tables, global
+  linkage/visibility policy, constant-global frame tags, and Lean Semantics
+  `MemoryState.IsRefinedBy`/`Config.IsRefinedBy`/trace-level memory-frame
+  theorems over outside-caller writes.
+- **v0.0044-v0.0059**: vendored `lean-nano-llvm` parser/runner patches for
+  aliases, callgraph-aware actual Maru functions, bounded external-call
+  environments, alias chains, alias type/signature checks, declaration-alias
+  forwarders, repeatable `--link` multi-module linking, collision policy,
+  vararg/void forwarding, and link signature/visibility policies. Each release
+  has a dedicated gate and `docs/release-00xx.md` record.
+- **v0.0042-v0.0048**: Lean backend execution, actual Maru runtime functions
+  under the Lean verified interpreter, universal external-return tag theorems,
+  and full normalized IR execution with aliases retained.
+- **v0.0037-v0.0041**: LLVM IR coverage analysis, alias-preserving
+  syntax normalization, local refinement-obligation checking, bounded semantic
+  refinement checker, and semantic refinement certificates for the runtime
+  opcode set. Normalized coverage reaches 1.0000 for both documented Lean
+  profiles with zero syntax blockers; open interprocedural refinement
+  obligations remain explicitly recorded in release audits.
+- **v0.0035-v0.0036**: PEQC-inspired hybrid equivalence prototype, restricted
+  imperative AST, concrete/symbolic integer expressions, liveout equivalence
+  certificates, and deterministic async/semaphore subset extension.
+
+## Core runtime and language stack
+
+- `src/maru/boot.l` - reader/evaluator bootstrap and module loading.
+- `src/maru/source/veir-ir.l` - native scalar SSA IR core with parser,
+  verifier, fuel-indexed interpreter, and fold pass.
+- `src/maru/source/veir-meta.l` - VeIR op registry, builder lowering, trusted
+  rewrite rules, certified fold/branch verification, meta text parser, fresh
+  SSA allocation, and transactional pass pipeline.
+- `src/maru/source/veir-lang.l` - Language Dialect v0 typed semantic frames,
+  total frame verifier, certified lowering, and flat slot memory.
+- `src/maru/source/peqc.l` - PEQC-inspired equivalence and async/semaphore
+  prototype.
+- `src/maru/source/evaluator/` - evaluator, GC, reader, printer, runtime tasks.
+- `src/maru/source/compiler/` - self-hosted LLVM IR compiler and emitter.
+- `src/maru/source/*.l` - language and library modules (`arc.l`, `adt.l`,
+  `pattern.l`, `patc.l`, `brevity.l`, `signature.l`, `arena.l`, `sparse.l`,
+  `nondet.l`, `checkpoint.l`, `dectree.l`, `symbolic.l`, ...).
+- `src/maru/source/platforms/`, `src/maru/source/c/` - platform, crypto,
+  BearSSL/TLS subset, and C FFI glue.
+- `channel.lst` - runtime channel source list; includes VeIR core/meta/lang
+  and PEQC modules.
+- `runtime/maru-socket`, `runtime/maru-socket.ll` - prebuilt runtime and LLVM
+  IR image with bootstrap seed under `runtime/seed/`.
+- `tests/` - runtime, compiler, VeIR, PEQC, and language tests.
+- `tools/` - build/self-host scripts, release gates, independent Python
+  oracles, LLVM audit/normalization tools, Lean runners, and the v0.0072
+  `s1_decomp_0007.sh` wrapper.
+- `docs/release-0001.md` through `docs/release-0072.md` - release records.
+- `lean/`, `patches/`, `vendor/` - Lean semantic theorem sources, vendor
+  patches, and the shared v0.0071 vendor symlink.
 
 ## Building and verifying
 
-Requirements: Linux x86-64, `bash`, `clang`, `python3`, `realpath`, `cmp`,
-`find`. BearSSL checkout is required for TLS objects (default
-`/research/BearSSL`, override `BEARSSL_DIR`). Use the ordinary seed
-`runtime/seed/maru-seed` for seed builds.
+The prebuilt runtime is included at `runtime/maru-socket`. The retained
+build/self-host scripts are:
 
 ```bash
-cd /research/maru_v0.0034
-bash tools/build_maru_socket.sh      # rebuild runtime/maru-socket (.ll + ELF)
-bash tools/selfhost_fixedpoint.sh    # expects fixed point at generation 2
-bash verify.sh                       # targeted v0.0034 VeIR language gate
+cd /research/maru_v0.0072
+bash tools/build_maru_socket.sh
+bash tools/selfhost_fixedpoint.sh
 ```
 
-Standalone tests:
+The current release gate for the v0.0072 reflection lives in the paired
+decomp experiment tree, because it verifies the table/model/config bindings
+against that frozen experiment:
 
 ```bash
-runtime/maru-socket $(tr '\n' ' ' < channel.lst) tests/test_veir_lang.l
-runtime/maru-socket $(tr '\n' ' ' < channel.lst) tests/test_veir_meta3.l
-runtime/maru-socket $(tr '\n' ' ' < channel.lst) tests/test_veir_core.l
+cd /research/decomp_v0.0007 && bash verify.sh
+# G-DECOMP-V0007-MARU PASS
+# DECOMP-V0007-ALL-PASS
+
+cd /research && bash /research/decomp_reflection_final_verify.sh
+# G-DECOMP-REFLECTION-FINAL-0010 PASS
+# DECOMP-REFLECTION-FINAL-ALL-PASS
 ```
 
-Build artifacts: `runtime/maru-socket`, `runtime/maru-socket.ll`.
-Self-host log: `out/selfhost_0034.log`.
+The legacy verifier in the Maru tree is retained:
 
-## Layout
+```bash
+cd /research/maru_v0.0072 && bash verify.sh
+# reruns tools/run_dlm_event_replay_0071.py and reports retained suite names
+```
 
-- `src/maru/boot.l` - core reader/evaluator bootstrap and module loading;
-- `src/maru/source/veir-ir.l` - native VeIR-compatible IR core library;
-- `src/maru/source/veir-meta.l` - op registry/builder lowering, rewrite
-  rules, certified fold/branch verification, meta parser, transaction
-  pipeline, fuel/type/core-verify hardening;
-- `src/maru/source/veir-lang.l` - Language Dialect v0 typed semantic
-  frames, verifier, certificate/emit, slot memory;
-- `src/maru/source/evaluator/` - evaluator/GC/reader/printer/file support;
-- `src/maru/source/compiler/emit-llvm.l` - LLVM IR compiler;
-- `src/maru/source/platforms/`, `src/maru/source/c/` - platform, crypto,
-  TLS and C FFI glue;
-- `src/maru/source/*.l` - language modules (`bel.l`, `adt.l`, `pattern.l`,
-  `patc.l`, `arc.l`, `brevity.l`, `signature.l`, `arena.l`, `sparse.l`,
-  `nondet.l`, `checkpoint.l`, `dectree.l`, ...);
-- `channel.lst` - runtime sources (boot, arc, conversion, arena, sparse,
-  nondet, checkpoint, dectree, veir-ir, veir-meta, veir-lang);
-- `fixtures/` - VeIR IR fixtures; `tests/` - runtime/compiler/VeIR tests;
-- `tools/` - build/self-host scripts, gates, independent Python oracle,
-  compiler/lowering audits;
-- `docs/release-0001.md` ... `docs/release-0034.md` - release records.
+Direct native command usage:
+
+```bash
+bash tools/s1_decomp_0007.sh /path/to/commands.txt /path/to/trace.txt
+```
+
+The wrapper is shell-only and Python-free; it invokes the frozen Maru runtime
+with the DLM v0.0902 channel files plus
+`src/maru/source/s1_decomp_0007.l`. Python tools are orchestration and
+independent verification only.
 
 ## Version history (selected)
 
-- `0.0034`: VeIR Language Dialect v0; `G-MARU-VEIR-LANG-0034` 38/38 PASS,
-  self-host gen2 PASS.
-- `0.0033`: rewrite fuel/cycle, typed certificates, core-verify
-  enforcement; `G-MARU-VEIR-META-0033` 40/40 PASS.
-- `0.0032`: meta compiler-image linkage, trusted rule checks, meta text
-  parser, fresh SSA, transaction pipeline; `G-MARU-VEIR-META-0032` 49/49
-  PASS.
-- `0.0031`: rewrite/branch certificates; `G-MARU-VEIR-META-0031` 31/31
-  PASS.
-- `0.0030`: VeIR metaprogramming layer; `G-MARU-VEIR-META-0030` 28/28
-  PASS.
-- `0.0028`-`0.0029`: native VeIR core + audit fixes; gate 29/29 then 20/20
-  PASS, self-host gen2 PASS.
-- `0.0020`-`0.0027`: B1-B8 compiler lowering optimizations retained.
+- `v0.0072`: native Lisp reflection of 216-row per-type 512-d S1
+  decomposition table; `G-DECOMP-V0007-MARU` 21/21 PASS.
+- `v0.0071`: event-sourced atomstore replay to native DLM query bridge and
+  tamper detection; `G-MARU-DLM-EVENT-REPLAY-0071` PASS.
+- `v0.0070`: DLM deliberation frame retraction/atomssync trace;
+  `G-MARU-DLM-RETRACT-TRACE-0070` PASS.
+- `v0.0069`: DLM atom assertion/query/avalues trace;
+  `G-MARU-DLM-ATOM-TRACE-0069` PASS.
+- `v0.0068`: native/Lean runtime primitive parity for list mutation;
+  `G-MARU-DLM-PRIMITIVE-PARITY-0068` PASS.
+- `v0.0067`: init-aware constant global dedup and CallerStoreView write-frame
+  theorem; `G-MARU-LEAN-INIT-CONST-DEDUP-0067` PASS.
+- `v0.0060-v0.0066`: link visibility/export/global policy and Lean memory
+  refinement theorems.
+- `v0.0044-v0.0059`: Lean alias/link/forwarder/visibility
+  verification track.
+- `v0.0037-v0.0043`: LLVM normalization, refinement obligations, semantic
+  certificates, Lean backend and actual-function execution.
+- `v0.0034-v0.0036`: VeIR core/meta/language and PEQC async prototype.
+- `v0.0028-v0.0033`: native VeIR core and metaprogramming hardening.
 
 ## Limits
 
-- `veir-ir.l` remains a bounded scalar subset (`i1/i32/i64` arithmetic,
-  compare, branch, return); no memory/aggregates/poison/range checks.
-- Meta text parser handles registered unary `meta.*` lines; general dialect
-  text syntax is not implemented. Rewrite rules are trusted named local
-  arithmetic rules; arbitrary pattern DSL/E-graph/equality saturation is
-  future work.
-- Language Dialect v0 uses deterministic keyword token parsing and Maru
-  Lisp frame records; it is not yet a full natural-language parser or
-  integrated with the DLM grammar profile.
-- Certified fold/branch checks cover the implemented rule set and
-  postconditions; full proof-term/dominance reconstruction remains future
-  work.
+- `s1_decomp_0007.l` verifies metadata/integer invariants and hash bindings.
+  It does not prove float32 SVD accuracy, raw vector equality, or semantic
+  meaning of model weights.
+- The decomposition table and `s1_weight_experience` records are tentative
+  empirical evidence, never axioms or kernel proofs; no raw model weights are
+  stored in the Maru tree.
+- The v0.0072 vendor directory is a symlink to the untouched v0.0071 vendor;
+  no new vendor patch or Lean rebuild was introduced in v0.0072.
+- The Lean semantic theorems cover specific memory writes, link policies, and
+  halted/trace configurations described in their release notes; full
+  arbitrary-program trace refinement and execution-to-LLVM end-to-end
+  refinement remain open.
+- LLVM normalization and coverage analysis are scoped to the documented
+  runtime IR profile; open interprocedural obligations are tracked explicitly.
+- The v0.0072 reflection gate lives in `/research/decomp_v0.0007`; the Maru
+  tree's retained `verify.sh` is the earlier v0.0071 runner.
 
 ## Origin and license
 
-Maru is vendored under `LICENSE.maru`; see `maru.lock`. The base
-extraction comes from the Maru portion of `dlm_v0.0556` (features up to
-0556). The DLM logical kernel and agent are not part of this tree.
+Maru is vendored under `LICENSE.maru`; see `maru.lock` for the upstream
+repository, commit, backend, platform, and seed metadata. The base extraction
+comes from the Maru portion of the historical `dlm_v0.0556` line. The DLM
+logical kernel and agent are maintained in their own trees.

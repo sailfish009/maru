@@ -50,6 +50,7 @@
   "source/nondet.l",
   "source/patc.l",
   "source/pattern.l",
+  "source/peqc.l",
   "source/platforms/linux/eval.l",
   "source/platforms/linux/linux.cgrov.x86_64-unknown-linux-gnu.l",
   "source/platforms/linux/linux.l",

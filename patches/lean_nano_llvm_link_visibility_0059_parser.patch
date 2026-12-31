@@ -1,0 +1,56 @@
+--- vendor/lean-nano-llvm-alias-0058/LeanNanoLlvm/AST/Parser/Module.lean	2026-12-28 14:04:00.990846074 +0900
++++ vendor/lean-nano-llvm-alias-0059/LeanNanoLlvm/AST/Parser/Module.lean	2026-12-28 17:56:22.641058874 +0900
+@@ -152,14 +152,42 @@
+   modify fun st => { st with fnNoWrites := noWrites }
+   return (isNoRet, isNoBuiltin, denorm?, denormF32?, personality?, vscale?)
+ 
++/-- Capture linkage/visibility keywords while skipping other linkage tokens (v0.0059). -/
++private def takeLinkageVis : ParseM (String × String) := do
++  let mut linkage := "external"
++  let mut visibility := "default"
++  let mut guard := 16
++  while guard > 0 do
++    guard := guard - 1
++    match ← peek with
++    | .ident "private" | .ident "internal" | .ident "available_externally"
++    | .ident "linkonce" | .ident "weak" | .ident "common" | .ident "appending"
++    | .ident "extern_weak" | .ident "linkonce_odr" | .ident "weak_odr"
++    | .ident "external" =>
++      match ← bump with
++      | .ident s => linkage := s
++      | _ => pure ()
++    | .ident "default" | .ident "hidden" | .ident "protected" =>
++      match ← bump with
++      | .ident s => visibility := s
++      | _ => pure ()
++    | .ident "dso_local" | .ident "dso_preemptable" | .ident "unnamed_addr"
++    | .ident "local_unnamed_addr" | .ident "thread_local"
++    | .ident "externally_initialized" =>
++      let _ ← bump
++    | _ => guard := 0
++  return (linkage, visibility)
++
+ /-- Parse a `declare` or `define` header returning `(Declaration, paramNames)`. -/
+ private def parseFnHeader (fuel : Nat) : ParseM (Declaration × List LocalId) := do
+   -- per function, as LLVM numbers values: the void-instruction ids of a function do not depend
+   -- on the functions before it
+   modify fun st => { st with sawScalable := false, nextVoid := 0 }
+-  skipLinkageAndCC
++  let (link1, vis1) ← takeLinkageVis
+   let cc ← parseCallingConv
+-  skipLinkageAndCC
++  let (link2, vis2) ← takeLinkageVis
++  let linkage := if link2 != "external" then link2 else link1
++  let visibility := if vis2 != "default" then vis2 else vis1
+   let retAttrs ← parseValueAttrs fuel
+   let retTy ← parseRetType fuel
+   let fnName ← parseRawGlobalId "function name"
+@@ -205,6 +233,8 @@
+     denormalMode := denorm?
+     denormalModeF32 := denormF32?
+     callingConv := cc
++    linkage := linkage
++    visibility := visibility
+     personality? := personality?
+     vscaleRange? := vscale?
+     hasScalable := (← get).sawScalable

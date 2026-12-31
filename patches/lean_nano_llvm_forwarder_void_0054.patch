@@ -1,0 +1,13 @@
+--- vendor/lean-nano-llvm-alias-0053/LeanNanoLlvm/Run.lean	2026-12-28 15:51:49.452871533 +0900
++++ vendor/lean-nano-llvm-alias-0054/LeanNanoLlvm/Run.lean	2026-12-28 16:17:15.658502248 +0900
+@@ -202,8 +202,8 @@
+       | .void =>
+         let blk : Block := {
+           id := RawId.name "entry"
+-          code := [(InstructionId.id (RawId.name "alias_ret"), callInst)]
+-          terminator := (InstructionId.void 0, Terminator.retVoid) }
++          code := [(InstructionId.void 0, callInst)]
++          terminator := (InstructionId.void 1, Terminator.retVoid) }
+         some { prototype := proto, args := argsIds, blocks := [blk] }
+       | .ret ty =>
+         let retLocal : LocalId := RawId.name "alias_ret"

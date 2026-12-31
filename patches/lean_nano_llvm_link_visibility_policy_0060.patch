@@ -1,0 +1,110 @@
+--- vendor/lean-nano-llvm-alias-0059/LeanNanoLlvm/Run.lean	2026-12-28 17:54:12.228219804 +0900
++++ vendor/lean-nano-llvm-alias-0060/LeanNanoLlvm/Run.lean	2026-12-28 18:19:38.168743971 +0900
+@@ -26,6 +26,8 @@
+   nanTargetSpecific : Bool := false
+   /-- Linked module paths merged before alias materialization (repeatable, v0.0056). -/
+   links : List String := []
++  /-- Link visibility mode: static (default) or shared (v0.0060). -/
++  linkVisibility : String := "static"
+ 
+ /-- Options without a value. -/
+ private def setFlag (opts : Options) : String → Option Options
+@@ -64,6 +66,11 @@
+       | "target-specific" => set .preferred (targetSpecific := true)
+       | _ => .error s!"invalid --nan-behavior value: {v}"
+   | "--link" => some (.ok { opts with links := opts.links ++ [v] })
++  | "--link-visibility" =>
++    some <| match v with
++      | "shared" => .ok { opts with linkVisibility := "shared" }
++      | "static" => .ok { opts with linkVisibility := "static" }
++      | _ => .error s!"invalid --link-visibility value: {v}"
+   | "--undef-behavior" =>
+     some <| match v with
+       | "zero" => .ok { opts with cfg.undefMode := .zero }
+@@ -108,6 +115,7 @@
+   --deterministic            Deterministic execution (`undef=0`, `freeze=0`, preferred NaN)
+   --nan-behavior=<mode>      NaN mode: preferred | quieting | unchanged | target-specific | nondet
+   --link <file>              Link entities/aliases from another .ll module (repeatable)
++  --link-visibility=<mode>   Link visibility policy: static (default) | shared
+   --undef-behavior=<mode>    Undef mode: zero | nondet | disabled
+   --max-steps=<N>            Step fuel limit
+   --max-stack-depth=<N>      Call stack depth limit
+@@ -272,31 +280,40 @@
+   return { entities := pm.topLevel.entities ++ extra.reverse }
+ 
+ /-- Link-time declaration/definition signature compatibility policy (v0.0058). -/
+-private def checkLinkSignatures (acc lp : AST.Parser.ParsedModule) : Option String := Id.run do
+-  let entriesOf (entities : List AST.TopLevelEntity) : List (RawId × LlvmType × Bool × String) :=
++private def checkLinkSignatures (mode : String) (acc lp : AST.Parser.ParsedModule) : Option String := Id.run do
++  let entriesOf (entities : List AST.TopLevelEntity) : List (RawId × LlvmType × Bool × String × String) :=
+     entities.filterMap fun e =>
+       match e with
+-      | AST.TopLevelEntity.declaration d => some (d.name, d.type, false, d.linkage)
+-      | AST.TopLevelEntity.definition d => some (d.prototype.name, d.prototype.type, true, d.prototype.linkage)
++      | AST.TopLevelEntity.declaration d => some (d.name, d.type, false, d.linkage, d.visibility)
++      | AST.TopLevelEntity.definition d => some (d.prototype.name, d.prototype.type, true, d.prototype.linkage, d.prototype.visibility)
+       | _ => none
+-  let isHidden (l : String) : Bool := l == "internal" || l == "private"
++  let isHiddenLink (l : String) : Bool := l == "internal" || l == "private"
++  let isHiddenVis (v : String) : Bool := mode == "shared" && (v == "hidden" || v == "protected")
+   let oldEntries := entriesOf acc.topLevel.entities
+   let newEntries := entriesOf lp.topLevel.entities
+-  for (on, ot, odef, olink) in oldEntries do
+-    for (nn, nt, ndef, nlink) in newEntries do
++  for (on, ot, odef, olink, ovis) in oldEntries do
++    for (nn, nt, ndef, nlink, nvis) in newEntries do
+       if on == nn then
+         if odef && ndef then
+-          if isHidden olink then
++          if isHiddenLink olink then
+             return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (linkage {olink})"
+-          else if isHidden nlink then
++          else if isHiddenLink nlink then
+             return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (linkage {nlink})"
++          else if isHiddenVis ovis then
++            return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (visibility {ovis})"
++          else if isHiddenVis nvis then
++            return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (visibility {nvis})"
+           else
+             return some s!"LINK_ERROR: duplicate definition @{AST.RawId.toString on}"
+         else if odef != ndef then
+-          if odef && isHidden olink then
++          if odef && isHiddenLink olink then
+             return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (linkage {olink})"
+-          else if ndef && isHidden nlink then
++          else if ndef && isHiddenLink nlink then
+             return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (linkage {nlink})"
++          else if odef && isHiddenVis ovis then
++            return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (visibility {ovis})"
++          else if ndef && isHiddenVis nvis then
++            return some s!"LINK_ERROR: definition @{AST.RawId.toString on} is not exported (visibility {nvis})"
+           else if ot != nt then
+             return some s!"LINK_ERROR: definition/declaration signature mismatch @{AST.RawId.toString on}"
+         else
+@@ -305,7 +322,7 @@
+   return none
+ 
+ /-- Merge linked modules sequentially with duplicate-definition, signature, and alias checks (v0.0056-0058). -/
+-private def mergeLinkedModules (paths : List String) (base : AST.Parser.ParsedModule) :
++private def mergeLinkedModules (mode : String) (paths : List String) (base : AST.Parser.ParsedModule) :
+     IO (Except String AST.Parser.ParsedModule) := do
+   let rec go (ps : List String) (acc : AST.Parser.ParsedModule) :
+       IO (Except String AST.Parser.ParsedModule) := do
+@@ -328,7 +345,7 @@
+         | some dup =>
+           pure (.error s!"LINK_ERROR: duplicate definition @{AST.RawId.toString dup}")
+         | none =>
+-          match checkLinkSignatures acc lp with
++          match checkLinkSignatures mode acc lp with
+           | some err => pure (.error err)
+           | none =>
+             let mut aliasErr : Option String := none
+@@ -376,7 +393,7 @@
+     | .error msg =>
+       IO.eprintln s!"PARSE_ERROR: {msg}"
+       return 4
+-  let parsed ← match ← mergeLinkedModules opts.links parsed with
++  let parsed ← match ← mergeLinkedModules opts.linkVisibility opts.links parsed with
+     | .ok p => pure p
+     | .error msg =>
+       IO.eprintln msg

@@ -1,0 +1,52 @@
+--- vendor/lean-nano-llvm-alias-0052/LeanNanoLlvm/Run.lean	2026-12-28 15:36:24.226524605 +0900
++++ vendor/lean-nano-llvm-alias-0053/LeanNanoLlvm/Run.lean	2026-12-28 15:51:49.452871533 +0900
+@@ -183,6 +183,38 @@
+     | .error _ => (mem, [argc, .ptr as (.value (Pointer.null dl as))])
+   | _ => (mem, [])
+ 
++/-- Build a forwarding definition for a declaration alias (v0.0053 local patch). -/
++private def mkForwardDef (aliasName target : RawId) (d : Declaration) : Option Definition :=
++  match d.type with
++  | .function retT argTys isVarArg =>
++    if isVarArg then none
++    else
++      let argsIds : List LocalId :=
++        (List.range argTys.length).map fun i => RawId.name s!"alias_arg{i}"
++      let callArgs : List (LlvmType × Exp × List ValueAttr) :=
++        (argTys.zip argsIds).map fun p =>
++          (p.1, Exp.identifier (.local_id p.2), ([] : List ValueAttr))
++      let callInst : Instruction :=
++        Instruction.call retT {} (Exp.identifier (.global_id target)) callArgs [] [] false
++          { fnTy? := some d.type }
++      let proto : Declaration := { name := aliasName, type := d.type }
++      match retT with
++      | .void =>
++        let blk : Block := {
++          id := RawId.name "entry"
++          code := [(InstructionId.id (RawId.name "alias_ret"), callInst)]
++          terminator := (InstructionId.void 0, Terminator.retVoid) }
++        some { prototype := proto, args := argsIds, blocks := [blk] }
++      | .ret ty =>
++        let retLocal : LocalId := RawId.name "alias_ret"
++        let blk : Block := {
++          id := RawId.name "entry"
++          code := [(InstructionId.id retLocal, callInst)]
++          terminator := (InstructionId.void 0,
++            Terminator.ret (ty, Exp.identifier (.local_id retLocal))) }
++        some { prototype := proto, args := argsIds, blocks := [blk] }
++  | _ => none
++
+ /-- Resolve an alias chain to its final target id (fuel-bounded). -/
+ private def resolveAliasChain (aliases : List (RawId × RawId)) : Nat → RawId → Option RawId
+   | 0, id => some id
+@@ -229,7 +261,9 @@
+             match aliasTy? with
+             | some aty =>
+               if aty == d.type then
+-                extra := AST.TopLevelEntity.declaration { d with name := aliasName } :: extra
++                match mkForwardDef aliasName target d with
++                | some w => extra := AST.TopLevelEntity.definition w :: extra
++                | none => pure ()
+             | none => pure ()
+           | none => pure ()
+       | none => pure ()

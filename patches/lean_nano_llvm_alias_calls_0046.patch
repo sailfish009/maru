@@ -1,0 +1,67 @@
+--- /research/lean-nano-llvm/LeanNanoLlvm/Run.lean	2026-12-25 17:35:41.201292394 +0900
++++ vendor/lean-nano-llvm-alias-0046/LeanNanoLlvm/Run.lean	2026-12-28 13:39:49.150316032 +0900
+@@ -183,6 +183,33 @@
+     | .error _ => (mem, [argc, .ptr as (.value (Pointer.null dl as))])
+   | _ => (mem, [])
+ 
++/-- Resolve an alias chain to its final target id (fuel-bounded). -/
++private def resolveAliasChain (aliases : List (RawId × RawId)) : Nat → RawId → Option RawId
++  | 0, id => some id
++  | fuel + 1, id =>
++    match aliases.find? (fun (a, _) => a == id) with
++    | some (_, tgt) => resolveAliasChain aliases fuel tgt
++    | none => some id
++
++/-- Materialize alias names as cloned target definitions so call sites and
++entry lookup execute the actual target function (v0.0046 local patch). -/
++private def augmentAliases (pm : AST.Parser.ParsedModule) : AST.TopLevel := Id.run do
++  let defs := pm.topLevel.entities.filterMap fun e =>
++    match e with
++    | AST.TopLevelEntity.definition d => some d
++    | _ => none
++  let mut extra : List AST.TopLevelEntity := []
++  for (aliasName, _) in pm.aliasRecords do
++    match resolveAliasChain pm.aliasRecords 8 aliasName with
++    | some target =>
++      match defs.find? (fun d => d.prototype.name == target) with
++      | some d =>
++        extra := AST.TopLevelEntity.definition
++          { d with prototype := { d.prototype with name := aliasName } } :: extra
++      | none => pure ()
++    | none => pure ()
++  return { entities := pm.topLevel.entities ++ extra.reverse }
++
+ /-- `lean-nano-llvm run <args>`. -/
+ def main (args : List String) : IO UInt32 := do
+   let opts ← match parseArgs args with
+@@ -197,7 +224,8 @@
+     | .error msg =>
+       IO.eprintln s!"PARSE_ERROR: {msg}"
+       return 4
+-  if !opts.disableVerify && hasConflictingPhi parsed.topLevel then
++  let topLevel := augmentAliases parsed
++  if !opts.disableVerify && hasConflictingPhi topLevel then
+     IO.eprintln "STATIC_ERROR: PHINode should have one entry for each predecessor (input module is broken!)"
+     return 2
+   let dl := parsed.dataLayout
+@@ -207,10 +235,18 @@
+   let oracle : OracleState := match opts.seed? with
+     | none => default
+     | some s => { oracle := fun i => (s * 6364136223846793005 + i * 1442695040888963407 + 1) % 2 ^ 64 }
+-  let (mem, fns, decls, oracle) ← match initModuleExec parsed.topLevel cfg dl oracle with
++  let (mem, fns, decls, oracle) ← match initModuleExec topLevel cfg dl oracle with
+     | .ok r => pure r
+     | .error e => return ← reportError e
+-  let some defn := fns.get? (.name opts.entry)
++  let entryId : RawId := .name opts.entry
++  let defn? : Option Definition :=
++    match fns.get? entryId with
++    | some d => some d
++    | none =>
++      match parsed.aliasRecords.find? (fun (a, _) => a == entryId) with
++      | some (_, tgt) => fns.get? tgt
++      | none => none
++  let some defn := defn?
+     | IO.eprintln s!"STATIC_ERROR: Function @{opts.entry} not found in module"; return 2
+   let (mem, args) := entryArgs dl cfg mem defn
+   let final ← runVerbose opts.verbose cfg.maxSteps oracle (initCallConfig cfg dl mem fns decls defn args)

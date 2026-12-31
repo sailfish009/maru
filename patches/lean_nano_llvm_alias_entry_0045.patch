@@ -1,0 +1,19 @@
+--- /research/lean-nano-llvm/LeanNanoLlvm/Run.lean	2026-12-25 17:35:41.201292394 +0900
++++ vendor/lean-nano-llvm-alias-0045/LeanNanoLlvm/Run.lean	2026-12-28 12:27:22.625930541 +0900
+@@ -210,7 +210,15 @@
+   let (mem, fns, decls, oracle) ← match initModuleExec parsed.topLevel cfg dl oracle with
+     | .ok r => pure r
+     | .error e => return ← reportError e
+-  let some defn := fns.get? (.name opts.entry)
++  let entryId : RawId := .name opts.entry
++  let defn? : Option Definition :=
++    match fns.get? entryId with
++    | some d => some d
++    | none =>
++      match parsed.aliasRecords.find? (fun (a, _) => a == entryId) with
++      | some (_, tgt) => fns.get? tgt
++      | none => none
++  let some defn := defn?
+     | IO.eprintln s!"STATIC_ERROR: Function @{opts.entry} not found in module"; return 2
+   let (mem, args) := entryArgs dl cfg mem defn
+   let final ← runVerbose opts.verbose cfg.maxSteps oracle (initCallConfig cfg dl mem fns decls defn args)
