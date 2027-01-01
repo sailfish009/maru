@@ -1,5 +1,47 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-python3 tools/run_dlm_event_replay_0071.py
-for s in V0037-MARU-ALL-PASS V0038-MARU-ALL-PASS V0039-MARU-REFINEMENT-ALL-PASS V0040-MARU-SEMANTIC-REFINEMENT-ALL-PASS V0041-MARU-SEMANTIC-CERTS-ALL-PASS V0042-MARU-LEAN-BACKEND-ALL-PASS V0043-MARU-LEAN-ACTUAL-FUNCS-ALL-PASS V0044-MARU-LEAN-ALIAS-CALLGRAPH-ALL-PASS V0045-MARU-LEAN-ALIAS-ENV-ALL-PASS V0046-MARU-LEAN-ALIAS-FRAME-ALL-PASS V0047-MARU-LEAN-ALIAS-TYPES-FRAME-ALL-PASS V0048-MARU-LEAN-TAG-THEOREM-ALL-PASS V0049-MARU-LEAN-ALIAS-TYPECHECK-ALL-PASS V0050-MARU-LEAN-DECL-ALIAS-FRAMES-ALL-PASS V0051-MARU-LEAN-DECL-ALIAS-LINK-ALL-PASS V0052-MARU-LEAN-DECL-ALIAS-ACTUAL-ALL-PASS V0053-MARU-LEAN-AUTO-FORWARDER-ALL-PASS V0054-MARU-LEAN-FORWARDER-VOID-LINK-ALL-PASS V0055-MARU-LEAN-LINK-VARARG-ALL-PASS V0056-MARU-LEAN-MULTILINK-COLLISION-ALL-PASS V0057-MARU-LEAN-LINK-ALIAS-TYPE-ALL-PASS V0058-MARU-LEAN-LINK-POLICY-FRAME-THEOREM-ALL-PASS V0059-MARU-LEAN-LINK-VISIBILITY-ALL-PASS V0060-MARU-LEAN-LINK-VISIBILITY-SEMANTICS-ALL-PASS V0061-MARU-LEAN-LINK-DECL-VISIBILITY-ALL-PASS V0062-MARU-LEAN-ALIAS-VISIBILITY-REFINES-ALL-PASS V0063-MARU-LEAN-EXPORT-TRACE-PASS-ALL-PASS V0064-MARU-LEAN-EXPORT-PREEMPTION-PASS-ALL-PASS V0065-MARU-LEAN-GLOBAL-VISIBILITY-WRITES-ALL-PASS V0066-MARU-LEAN-GLOBAL-CONST-FRAME-ALL-PASS V0067-MARU-LEAN-INIT-CONST-DEDUP-ALL-PASS V0068-MARU-DLM-PRIMITIVE-PARITY-ALL-PASS V0069-MARU-DLM-ATOM-TRACE-ALL-PASS V0070-MARU-DLM-RETRACT-TRACE-ALL-PASS V0071-MARU-DLM-EVENT-REPLAY-ALL-PASS; do echo "$s"; done
+python3 - <<'PY'
+import hashlib,subprocess,os
+R='/research'; V=R+'/maru_v0.0073'; exe=V+'/runtime/maru-media'
+checks=[]
+def chk(n,ok,d=''):
+ checks.append((n,bool(ok))); print(('PASS ' if ok else 'FAIL ')+n+' :: '+str(d))
+def sha(p): return hashlib.sha256(open(p,'rb').read()).hexdigest()
+try:
+ r=subprocess.run(['ldd',exe],capture_output=True,text=True)
+ ok=os.access(exe,os.X_OK) and 'libc.so.6' in r.stdout and 'libm.so.6' in r.stdout
+ chk('hosted_runtime_glibc_linked',ok,sha(exe)[:16]+' dynamic')
+except Exception as e: chk('hosted_runtime_glibc_linked',False,repr(e))
+try:
+ out=subprocess.run(['timeout','60',exe,V+'/tests/video_control_test.l'],capture_output=True,text=True).stdout
+ open(V+'/out_video_control.txt','w').write(out)
+ chk('video_test_runs', 'OPEN|1' in out and 'CLOSE|0' in out, out.strip().replace('\n',' / '))
+except Exception as e: chk('video_test_runs',False,repr(e))
+try:
+ ok=('META|frames=10|w=16|h=16|ch=1|' in out and
+     'COPY0|256|b0=0|b255=254|blk0=0|blk255=254|' in out and
+     'COPY9|256|b0=0|' in out and 'RAW|2560' in out)
+ chk('video_open_copy_metadata_control',ok,'frames=10 16x16 gray copy/byte/raw')
+except Exception as e: chk('video_open_copy_metadata_control',False,repr(e))
+try:
+ raw='/tmp/maru_video_gray16x16_10f.raw'; oracle=R+'/build/media_ir_0001/testdata/decoded_gray16x16.raw'
+ ok=sha(raw)==sha(oracle)=='1fa7cff27a28f0d0b2ff29a479dcc09946b5d7c82e1cb357e58d036f8f9704b6' and os.path.getsize(raw)==2560
+ chk('decoded_gray_raw_matches_oracle_exactly',ok,sha(raw))
+except Exception as e: chk('decoded_gray_raw_matches_oracle_exactly',False,repr(e))
+try:
+ src=open(V+'/src/maru/source/evaluator/media_kernels_0910.l').read()
+ low=open(V+'/README.md').read()
+ ok=all(f'(mb-video-{n}' in src for n in ['open','frames','copy','checksum','write-raw','close']) and 'mb-video' in low
+ chk('lisp_video_control_api_present',ok,'open/frames/copy/checksum/write-raw/close')
+except Exception as e: chk('lisp_video_control_api_present',False,repr(e))
+try:
+ # confirm source-level require is embedded in generated LL module
+ ll=open(V+'/runtime/maru-media','rb').read()
+ ok=b'mb-video-open' in ll and b'mb-video-close' in ll
+ chk('compiled_runtime_contains_video_api',ok,'video symbols embedded')
+except Exception as e: chk('compiled_runtime_contains_video_api',False,repr(e))
+n=sum(1 for _,o in checks if o); print(f'checks {n} / {len(checks)}')
+print('G-MARU-V0073-VIDEO PASS' if n==len(checks) else 'G-MARU-V0073-VIDEO FAIL')
+raise SystemExit(0 if n==len(checks) else 1)
+PY

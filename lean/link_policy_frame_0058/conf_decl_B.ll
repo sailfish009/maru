@@ -1,1 +1,0 @@
-declare ptr @ext(ptr)

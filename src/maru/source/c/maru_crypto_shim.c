@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 
+#ifndef MARU_LIBC_HOSTED
 void *memcpy(void *d, const void *s, size_t n){
   unsigned char *dd = (unsigned char *)d; const unsigned char *ss = (const unsigned char *)s;
   for (size_t i = 0; i < n; i++) dd[i] = ss[i];
@@ -64,6 +65,8 @@ void __explicit_bzero_chk(void *d, size_t n, size_t len){
 }
 void explicit_bzero(void *d, size_t n){ __explicit_bzero_chk(d, n, n); }
 void abort(void){ for (;;) { } }
+
+#endif
 
 /* ABI 진단용 프로브 (게이트에서 사용 후 유지: 링크/호출 규약 회귀 감지). */
 long maru_probe(void){ return 42; }

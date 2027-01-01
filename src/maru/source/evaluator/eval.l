@@ -60,6 +60,7 @@
     tail))
 
 (require "source/evaluator/arrays.l")
+(require "source/evaluator/media_kernels_0910.l")
 
 ;; TODO these should be in platforms/platform-c-based.l, but they need
 ;; arrays.l and other stuff.
